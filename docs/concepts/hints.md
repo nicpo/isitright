@@ -38,7 +38,7 @@ The report’s `search.hint_use` shows which hints led to worlds. The *provenanc
 | `harvested:program` | Literals and columns read from the SQL with SQLGlot |
 | `harvested:schema` | Defaults, enums and limits in tool schemas |
 | `harvested:trace` | The baseline trace |
-| `harvested:question` | A column mentioned in a data analysis question |
+| `harvested:question` | A column, constant or term named in the task’s question |
 | `proposed` | A model suggested it and you have not confirmed it |
 
 <span id="hints-prioritize-they-do-not-restrict"></span>

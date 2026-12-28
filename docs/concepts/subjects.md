@@ -1,6 +1,6 @@
 # Subjects
 
-If an agent writes a query that fails on a different database, would it make the same mistake if it saw those rows first? The answer depends on what the audit ran again. The *subject* is the query, program, recording or agent you chose to test.
+If an agent writes a query that gives a different answer from the reference on a different database, would it make the same mistake if it saw those rows first? The answer depends on what the audit ran again. The *subject* is the query, program, recording or agent you chose to test.
 
 ## Which one am I using?
 
