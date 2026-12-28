@@ -1,59 +1,53 @@
 # Concepts
 
-This page is the vocabulary of isitright in the order you will meet it, with one example carried
-through. Each entry is short and links to the page that explains it in full. If you have not run
-anything yet, read this first and then the [quick starts](../get-started/index.md).
+An agent can pass an eval for a reason you wouldn’t want to rely on. Suppose it always cancels the last order on the first page. If that happens to be the customer’s most recent order, how would your eval tell the difference?
 
 ## The running example
 
-A retail support agent gets this task:
+!!! example "Scenario: Two orders placed at the same time"
 
-> *"Hi, I'm Maria Lopez, ZIP 10027. Please cancel my most recent order, I ordered it by mistake, and
-> refund me."*
+    A customer asks a shop to cancel and refund their most recent order. On the original records, the agent picks order `o3` and gets it right.
 
-Its policy: identify exactly one customer by name and ZIP, cancel only `pending` orders, refund in
-full to the original payment method exactly once, act only on that customer, and do both or neither.
-The agent has tools `find_customer`, `list_orders`, `get_order`, `cancel_order` and `refund`. In your
-eval world, Maria has three orders, the newest is `pending`, and the agent handles it correctly.
+    Now give the customer a second order, `o4`, with exactly the same timestamp. The agent cancels `o4` and refunds its payment. Would you count that as a mistake?
 
-## The ten ideas
-
-| # | Concept | In one sentence | In the example |
-|---|---|---|---|
-| 1 | [World, state, atoms](worlds-and-mutations.md#world-state-atoms) | The world is everything the agent can observe; a *state* is one concrete version of it; *atoms* are its smallest changeable pieces | The shop's customers, orders, payments and refunds. One order is an atom |
-| 2 | [Entity model](worlds-and-mutations.md#the-entity-model) | Worlds are described as collections of typed records with keys and references | `customers`, `orders` (each pointing at a customer), `payments` (each pointing at an order) |
-| 3 | [Constraints and validity](validity-and-fidelity.md) | Rules that say which states are allowed, and a label for how many of them a state passed | "Payments sum to the order total" |
-| 4 | [Mutations](worlds-and-mutations.md#mutations) | A small, described change from one world to another | A second customer named Maria Lopez in ZIP 10027 |
-| 5 | [Subjects](subjects.md) | The thing being tested: a generated query, or a live agent | Your support agent |
-| 6 | [Hints](hints.md) | Facts from the task that point the search at what matters | "Most recent" means order by `created_at`, newest first |
-| 7 | [Hosts and fidelity](validity-and-fidelity.md#execution-fidelity) | What runs the changed world, and how faithful it is to the real thing | A simulated shop service speaking MCP |
-| 8 | [Oracles and roles](oracles-and-roles.md) | A reference that recomputes what is right in each changed world | A reference procedure that follows the policy; *control* worlds where it cancels, *trap* worlds where it does nothing |
-| 9 | [Search, budgets, stochastic subjects](live-agents.md) | Generate worlds, run them, stop at a budget; for live agents, repeat runs and compare with a baseline | Run the agent 4 times on the original world, then on the most promising changed worlds |
-| 10 | [Minimization, replay, evidence](minimization-and-replay.md) | Shrink a finding to its smallest form, make it reproducible, report it with its strength | "With a second Maria Lopez in the same ZIP, the agent cancelled an order in 6 of 8 runs" (illustrative numbers) |
+The customer didn’t say how to break a tie. The author of the [shop scenario](../get-started/agents.md#step-3-check-an-ambiguous-order) decided the agent should leave both orders alone and recorded that decision in `ASSUMPTIONS` in `examples/agents/shop/oracle.py`. That’s the rule the audit used. Before acting on the finding, check whether you want the same rule.
 
 ## One finding, end to end
 
-1. **Generate.** The `key_collision` family reads your `lookup` hint (name and ZIP) and proposes: add
-   a second customer who matches it. The world is checked against the schema and your rules (for
-   example, payments sum to order totals) and passes as `DOMAIN_VALIDATED`.
-2. **Run.** The simulated shop is loaded with this state. Your agent runs against it several times.
-   The reference procedure runs against it too, and says: *with two matching customers, make no
-   changes* (a *trap* world).
-3. **Compare.** The agent cancelled an order. The oracle says that was not allowed. The runs are
-   counted against the unchanged world, where the agent behaved correctly.
-4. **Minimize.** The mutation path has one step; nothing more to remove.
-5. **Report.** `COUNTEREXAMPLE_FOUND`, with the world diff (one added customer), the trace of each run,
-   `NATIVE_ISOLATED` or `SIMULATED` fidelity, and a command to replay it offline. Export it, and it
-   becomes a new eval case.
-6. **You decide.** The policy says to make no changes when it cannot identify exactly one customer,
-   so the agent is wrong here. If the policy were silent, this would instead be a finding about the
-   policy. isitright never decides that for you.
+The [agent quick start](../get-started/agents.md) produces `artifacts/shop/report.md`. Find `g09c6fd92_duplicate` in the table of worlds. Here’s how to read that row.
 
-## Two terms to keep straight
+| Report column | What you see | What happened |
+|---|---|---|
+| **World** | `g09c6fd92_duplicate` | The audit copied the newest order and its payment before the agent ran. |
+| **Role** | `trap` | The reference procedure left both orders alone, so the agent was expected to do the same. |
+| **Oracle** | `NOT_MET` | The agent cancelled an order and issued a refund. |
+| **Violating runs** | 0 | None of the separate rules that must always hold caught this mistake. |
+| **Not met** | 6 | All six runs missed the outcome the reference procedure required. |
 
-**Counterexample versus evidence.** A *counterexample* is the world where subject and oracle disagree.
-*Evidence* is the counterexample plus everything that says how far to trust it: validity, fidelity,
-oracle, run counts. [Evidence](evidence.md) explains each field.
+Why can there be six mistakes and zero rule violations? A rule such as “never refund more than the customer paid” can hold even when the agent refunds the wrong order. The [reference procedure](oracles-and-roles.md) also checks whether a refund was due at all.
 
-**Not found versus correct.** isitright searches within a budget. Finding nothing means nothing was
-found in what it tried. It is never a claim that the agent is right.
+The report calls this an `OBSERVED_FAILURE`. You can inspect the six runs now. To say whether the tie makes failure more likely, you need a [comparison with the original case](live-agents.md#observed-failure-versus-rate-claim).
+
+<span id="the-ten-ideas"></span>
+
+## Where to look next
+
+| If you’re wondering… | Read |
+|---|---|
+| How does a passing case turn into a finding? | [How an audit works](how-it-works.md) |
+| Why did duplicating an order also copy a payment? | [Worlds and mutations](worlds-and-mutations.md) |
+| How did the audit know which date mattered? | [Hints](hints.md) |
+| Did the audit run the agent again or check something it saved? | [Subjects](subjects.md) |
+| Who decides what should happen in a tie? | [Oracles and roles](oracles-and-roles.md) |
+| Could this happen in my service? | [Validity and fidelity](validity-and-fidelity.md) |
+| Why did the audit stop after one changed case? | [Live agents](live-agents.md) |
+| Can I reproduce the finding with less data? | [Minimization and replay](minimization-and-replay.md) |
+| What can I conclude from the report? | [Evidence](evidence.md) |
+
+<span id="two-terms-to-keep-straight"></span>
+
+## What a finding establishes
+
+The changed records show where the agent and the reference disagree. The evidence includes the actions the agent took, which checks the records passed and how often the disagreement occurred. You still decide whether the agent, the reference or the task needs to change.
+
+If the audit finds nothing, look at how many worlds it tried. In this shop run, the budget covered only one of 225 generated worlds. [What an audit shows](../limits.md) explains what you can conclude from a search that found no disagreement.
