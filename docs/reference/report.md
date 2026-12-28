@@ -1,6 +1,6 @@
 # Report schema
 
-One versioned JSON schema covers all packs: [`schemas/report-0.9.schema.json`](https://github.com/isitright-ai/isitright/blob/main/schemas/report-0.9.schema.json),
+One versioned JSON schema covers all packs: [`schemas/report-0.9.schema.json`](https://github.com/nicpo/isitright/blob/main/schemas/report-0.9.schema.json),
 exported from `isitright.core.evidence.AuditReport` by `tools/export_schemas.py`. Pack-specific
 detail lives under `extensions` and is not part of the common contract.
 

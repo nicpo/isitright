@@ -3,7 +3,7 @@
 ## Reporting a vulnerability
 
 Please report suspected vulnerabilities privately through GitHub's **Security →
-Report a vulnerability** workflow for `isitright-ai/isitright`. Do not open a public
+Report a vulnerability** workflow for `nicpo/isitright`. Do not open a public
 issue before maintainers have had an opportunity to investigate.
 
 Include the affected version, a minimal reproduction, expected impact, and any known

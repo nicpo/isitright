@@ -257,7 +257,7 @@ A different order across customers can still be a finding. If `LIMIT 1` selects 
 
 ## Demos
 
-The [Spider 2.0-lite demo](https://github.com/isitright-ai/isitright/blob/main/examples/sql/spider2/README.md) compares 73 BigQuery tasks using both the default rules and Spider’s scoring conventions.
+The [Spider 2.0-lite demo](https://github.com/nicpo/isitright/blob/main/examples/sql/spider2/README.md) compares 73 BigQuery tasks using both the default rules and Spider’s scoring conventions.
 
 ## Not supported
 

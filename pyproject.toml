@@ -76,7 +76,7 @@ isitright = "isitright.cli:app"
 
 [project.urls]
 Documentation = "https://docs.isitright.ai"
-Repository = "https://github.com/isitright-ai/isitright"
+Repository = "https://github.com/nicpo/isitright"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/isitright"]

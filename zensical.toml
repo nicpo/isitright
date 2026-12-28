@@ -2,8 +2,8 @@
 site_name = "isitright"
 site_description = "Stress-test agent evals: Does your eval case still pass when the data changes?"
 site_url = "https://docs.isitright.ai/"
-repo_url = "https://github.com/isitright-ai/isitright"
-repo_name = "isitright-ai/isitright"
+repo_url = "https://github.com/nicpo/isitright"
+repo_name = "nicpo/isitright"
 edit_uri = "edit/main/docs/"
 copyright = "MIT licensed. Documentation for the latest isitright release."
 extra_css = ["assets/terms.css"]

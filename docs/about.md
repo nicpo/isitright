@@ -51,7 +51,7 @@ runs with your permissions and network: isitright does not sandbox it.
 
 ## Contributing and licence
 
-Source and issues: [github.com/isitright-ai/isitright](https://github.com/isitright-ai/isitright).
+Source and issues: [github.com/nicpo/isitright](https://github.com/nicpo/isitright).
 See `CONTRIBUTING.md` in the repository. Semantic fixtures (entity schemas, constraints, hint
 declarations, oracle rules, expected results) need owner review. MIT licence.
 
