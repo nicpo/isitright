@@ -31,6 +31,7 @@ def slug(heading: str) -> str:
 def anchors(path: Path) -> set[str]:
     text = FENCE.sub("", path.read_text(encoding="utf-8"))
     out = {slug(m.group(1)) for m in re.finditer(r"^#{1,6}\s+(.+?)\s*$", text, re.M)}
+    out.update(re.findall(r'<span\s+id="([^"]+)"\s*></span>', text))
     return out
 
 

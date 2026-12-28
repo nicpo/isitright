@@ -7,6 +7,60 @@ Versions before 1.0 may break the API, the CLI and the report schema.
 
 Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by package.
 
+### N13: scope and limits, and a clearer SQL validity message
+
+- The description changes to "Stress-test agent evals: Does your eval case still pass when the data changes?" in the README, the documentation home page, `llms.txt`, the package metadata and the command-line help.
+- New page, [what an audit shows and what it does not](docs/limits.md): what each pack changes and leaves untouched, what a clean run establishes, that detection and false-positive rates are not measured, what the scorer and citation checks do not cover, how the agents pack compares writes (the normalized final state and the sorted collection of successful, non-ignored writes must both match the reference, so different writes are a disagreement even when the state matches; unchanged behavior), and how an inconclusive support check after a removal differs from an agent failure. The research pack's stated assumption about `DOMAIN_VALIDATED` now says the rules passed and cover the changed content. Every Markdown report (SQL case and suite, agents, data, research) ends with a link to it.
+- The replay and export guide says how to hold out exported cases and audit again with a different `--seed`. The about page no longer says domain-validated means "passed the rules provided".
+- SQL reports: a finding with only the `STRUCTURAL` tier no longer says "No domain rule was supplied" when a constraints file or a validator was supplied. When a mutated world passed them and the declared rules do not cover all the changes, `case_report.md` says so, names the uncovered columns and asks you to check whether those values can occur; the console summary says "the supplied checks passed, but declared domain rules do not cover all the changes". Where there is no validated change (a difference on the original data, or no finding), coverage of the evidence is reported as not established. The wording for no rules at all, and for a covered change, is unchanged. The validation rules, tier definitions, exit codes and existing field names are unchanged. `extensions.sql.validator` records the name and `reads` of a supplied validator, or `null`; in an older report a recorded `validator:` rule shows that one was supplied.
+- SQL: a case that is `INCONCLUSIVE` because the comparison on the original data could not be made (a query that fails, an ambiguous comparison) now records what validating that data found, `INVALID`, `INDETERMINATE` or its tiers, with its problems and checked rules. It recorded `VALID` / `STRUCTURAL` whatever the validation said.
+- SQL: when a search admits no world, the case keeps the whole result of validating the original state, with its problems and checked rules. A rejected state was recorded as `NOT_ASSESSED`, and the checked rules were left out. In a schema-only run a note and the report say that it is the base state generated from the schema, not supplied data.
+- SQL: a search aborted by the engine, and a difference that did not reproduce, record the validation of the state they are about (the generated base state, the original database, or the generated state whose difference was not confirmed), with a note saying which, instead of `NOT_ASSESSED`.
+- **Behavior change.** SQL: when neither query reads a table and no generated state was admitted, the result is `NOT_FOUND_WITHIN_BUDGET` only if the queries agreed on an admissible original database. Otherwise the result is `INCONCLUSIVE` (`NO_ADMISSIBLE_STATE`). A run with no audited cases exits 4 unless `--allow-unaudited` is supplied. Such a case was reported as clean and exited 0.
+- SQL, BigQuery and Presto/Trino schema-only runs: the validation recorded for the base state is of the state the search starts from, with its nested columns filled for the queries. It was of the state built before the queries were read, which a validator could judge differently.
+
+### Agents: a generated timing world fires on what the agent saw
+
+- A generated timer's change now happens after the first successful response, from any tool
+  and with any arguments, that shows the record with at least the fields the reference
+  procedure's response showed. Before, it needed the reference's own call, so an agent that
+  read the same record with another page size or through another tool was tested on a
+  different situation, or none.
+- Where the reference's response did not show the record, the change is in place just before
+  the first response that would show it. Such a world is left out when a static world makes
+  the same edit.
+- What a tool's response shows is read from its `exposes` declaration. A run whose response
+  cannot be matched to a collection is `CANNOT_JUDGE`, and says why.
+- **Timing world ids and descriptions change**, and a search makes fewer timing worlds. A
+  recorded world keeps the trigger it was recorded with and replays as before.
+- Shop example: the service accepts a whole float such as `page=1.0` for an integer
+  argument, as its input schema does. A recording that holds the earlier rejection is
+  reported as not reproduced, and says that the service now accepts whole-number floats.
+- Shop example: the input schema of `list_orders` declares `minimum: 1` for `page` and
+  `page_size`, which the service already required.
+
+### Agents: a call that relies on argument defaults is the same call as one that spells them
+
+- The agent's successful write calls are compared with the reference procedure's with the
+  defaults each tool declares filled in, before `normalize_call`. Before, an agent that left
+  a default out of a write was judged `NOT_MET`.
+- Numbers in those calls compare by exact value: `60` and `60.0` are the same write,
+  `60.004` is not, and neither a boolean nor a string equals a number.
+- Shop example: a refund that names the payment's original method is the same write as one
+  that names none. The method is still compared in the final state.
+
+- Timers and interferences are matched against a call with the defaults its tool's input
+  schema declares filled in. Before, `list_orders(customer_id="c1")` did not fire a change
+  recorded from `list_orders(customer_id="c1", page=1, page_size=10)`, so the change the
+  reference procedure saw never happened to the agent, which was then judged `NOT_MET`,
+  and screening ranked the world first. The trace still records what the agent sent.
+- **Reports and eval cases recorded before this change can replay differently**: a change
+  can now fire where it did not. Replay says that the recording follows the earlier rule
+  when that explains the difference, and reports the run as not reproduced. Report fields
+  and exit codes are unchanged.
+- Shop example: the final-state comparison no longer counts an order the service cancelled.
+  Verdicts recorded with the earlier comparison can differ.
+
 ### N15: support after a removal or a retraction (research; changes expected results)
 
 - Removing or retracting the cited document no longer makes "abstain or state the loss" the

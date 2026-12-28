@@ -46,7 +46,7 @@ records behind an MCP service, and so on.
 
 The SQL pack builds this model automatically from your DDL: tables become collections, columns
 become fields, foreign keys become references. For an agent you declare it once in the [scenario](../agents/write-a-scenario.md)
-(see [Write a scenario](../agents/write-a-scenario.md#4-entity-schema-and-layout)).
+(see [Write a scenario](../agents/write-a-scenario.md#step-4-entity-schema-and-layout)).
 
 ## Mutations
 

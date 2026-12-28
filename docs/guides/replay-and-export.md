@@ -42,12 +42,14 @@ Replay checks that a finding reproduces, from the report alone.
     state and the verdicts match.
 
     ```text
-    g796c4bc4_edge_value+timing/1: reproduced. 5 calls re-executed; state and verdicts match
+    g09c6fd92_duplicate/1: reproduced. 5 calls re-executed; state and verdicts match
     ```
 
     `--findings-only` replays only runs behind a finding. It needs `--trust-code` because it loads
     the [scenario](../agents/write-a-scenario.md). For a [third-party server](../agents/external-servers.md), replay re-judges the
     recorded state and trace instead of re-executing the calls.
+
+    A recording made with an earlier version of isitright can replay differently if the rules have changed. When replay recognizes the reason, it names the change, for example that the recording used the earlier argument rule or that the shop service now accepts whole-number floats such as `1.0`.
 
 Replay works from the concrete minimized world, not from a random seed, so it is stable across
 versions of the search.
@@ -95,3 +97,14 @@ An exported case records a **disagreement**, not a decision. Before adding it to
 3. If the candidate was wrong, add the case as a regression test for your model.
 
 An exported case adds no new knowledge about which side was right.
+
+## Hold out cases and audit again
+
+An exported case describes what one audit found with one seed and one budget. If you change your agent or prompt until every exported case passes, those cases no longer test it, and a clean audit on the same cases says little. To keep the check honest:
+
+1. Split the exported cases before you tune. Tune against one part and keep the other part out of your prompts, examples and fixes.
+2. After the change, check the held-out cases first. They are the cases the change did not see.
+3. Audit again with a different `--seed`, and a larger budget if you can. A different seed can explore additional worlds from the same families. Some worlds may repeat, particularly when the search space is small.
+4. Treat a clean result as the limits page describes: nothing was found in the worlds tried ([what a clean run establishes](../limits.md#what-a-clean-run-establishes)).
+
+Keep the cases you tuned on as regression tests. They no longer give independent evidence about the agent, but they still catch a behavior that comes back.

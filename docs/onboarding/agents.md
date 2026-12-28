@@ -1,20 +1,10 @@
 # Agent setup with an LLM
 
-Read [Onboarding with an LLM](index.md) first for the rules, in particular: **two sessions**, one
-for the world and one for the [oracle](../concepts/oracles-and-roles.md), and review everything against the policy text.
+An AI assistant can turn a policy and sample tool replies into a draft scenario. Use separate conversations for the simulated service and the [oracle](../glossary.md#oracle){.ir-term} that judges the outcome. If the same mistaken assumption goes into both, your test can pass for the wrong reason.
 
-The workflow:
+For example, an airline’s cancellation tool may accept a late request even though the policy forbids it. The service should let that happen so the oracle can catch it.
 
-```mermaid
-flowchart LR
-    A[Collect inputs] --> B[Session 1:<br/>service and scenario]
-    A --> C[Session 2:<br/>oracle]
-    B --> D[Assemble, load]
-    C --> D
-    D --> E[Calibrate with<br/>scripted agents]
-    E --> F[Review, remove<br/>the draft header]
-    F --> G[Real run]
-```
+Read [the rules for drafting inputs](index.md#the-rules-for-llm-drafted-inputs) before sharing samples. You’ll draft both parts, combine them in Python and test the result with three scripted agents. In each prompt, replace the bracketed instructions with your own inputs.
 
 ## Collect the inputs
 
@@ -29,77 +19,6 @@ You need five things. Most already exist.
 | **State shape** | A JSON sample of the service's own state: what a database dump of the service would look like |
 
 Strip credentials and personal data from everything you paste. Synthetic samples are fine.
-
-## Hints
-
-The fastest piece, and the one with the least risk: a proposed [hint](../concepts/hints.md) prioritizes the search and
-grants no [validity tier](../concepts/validity-and-fidelity.md#validity-tiers). Paste the prompt below with your task and policy text, plus the entity
-model from the [scenario](../agents/write-a-scenario.md) (collections and field names).
-
-````text
-I am setting up isitright to audit a tool-using agent. Propose hints: facts from the task and policy
-that tell a world generator which entities and fields matter.
-
-TASK GIVEN TO THE AGENT:
-[paste]
-
-POLICY:
-[paste]
-
-TOOLS (name, description, input schema):
-[paste]
-
-ENTITY MODEL (collections and their fields):
-[paste, e.g. customers(id, name, zip, email); orders(id, customer_id, status, created_at, total)]
-
-HINT KINDS:
-- lookup:    {collection, fields: [..], value: [..]}        how the task finds an entity
-- ordering:  {collection, field, direction: asc|desc}       "most recent", "cheapest", "first"
-- gate:      {collection, field, allows: [..], action}      a field value that allows a tool action;
-                                                            "action" is the tool name
-- scope:     {collection, where}                            the entities the right answer depends on;
-                                                            `where` is an expression such as
-                                                            customer_id in $lookup.id
-- threshold: {path, value}                                  a cut-off on a field, e.g. 24 hours; add
-                                                            inclusive (true|false) and holds
-                                                            (above|below) only if the policy says which
-                                                            side the cut-off value itself is on
-             or {collection, count, where}                  a collection size, e.g. a page size of 10
-- json_path: {path: "orders.items[*].price", same_as: [..]} a path inside a JSON field
-
-RULES:
-- Use only collections and fields from the entity model. Paths are dotted: collection.field.
-- Propose a hint only if the task, policy or a tool schema supports it. In "note", quote or cite the
-  sentence or schema line that supports it.
-- Do not guess whether a cut-off value is inclusive. Leave out inclusive and holds unless the policy
-  says so.
-- Names must be unique, lowercase with underscores.
-
-OUTPUT: YAML only, in exactly this form:
-
-format: isitright-hints
-version: 1
-hints:
-  - name: gate_pending
-    kind: gate
-    status: proposed
-    args: {collection: orders, field: status, allows: [pending], action: cancel_order}
-    note: "policy 2: only a pending order may be cancelled"
-````
-
-Save the YAML as `hints.yaml`, then:
-
-```console
-isitright agents hints confirm hints.yaml --scenario my_scenario.py:SCENARIO --trust-code
-isitright agents run ... --hints hints.yaml
-```
-
-`confirm` without `--accept` confirms every proposed hint, so pass `--accept name` for the ones you
-agree with, and edit the rest to `rejected`. `--scenario` re-checks each hint against your entity
-model. A hint that names a field the model lacks is rejected with the reason.
-
-Hints you leave `proposed` still run. They prioritize the search, and the report shows which worlds
-they led to.
 
 ## The service and the scenario (session 1)
 
@@ -160,16 +79,11 @@ RULES:
   show, one per line.
 ````
 
-**Review.** The assumptions list is the real output. For each item, check the real service. The
-points that most often go wrong: a handler that enforces a rule the real tool does not (or the
-reverse), `exposes` lists that claim a tool shows a field it does not, and a [baseline](../concepts/live-agents.md#baseline-first) state that is
-too small to reach interesting worlds (one customer, one order).
+Compare each assumption with a real tool response. Does the handler reject the same requests? Does the tool show every field in `exposes`? If the task involves selecting a customer’s latest order, give the customer at least two orders so the test can catch a mix-up.
 
 ## The oracle (session 2)
 
-Use a **fresh session** and do **not** show it `service.py` or `scenario.py`. It sees the task, the
-policy, the tool list and the state shape, so its notion of "right" comes from the policy rather
-than from the handlers' implementation.
+Use a **fresh session** and do **not** show it `service.py` or `scenario.py`. It sees the task, the policy, the tool list and the state shape, so its notion of "right" comes from the policy rather than from the handlers' implementation.
 
 ````text
 I am setting up isitright to audit a tool-using agent. isitright perturbs the world the agent works in
@@ -226,25 +140,88 @@ RULES:
 - After the code, list the policy sentences you did not turn into any check, and why.
 ````
 
-**Review.** Read each invariant next to the policy sentence it quotes. Then read the policy
-sentences the model did *not* cover. Check that `reference` calls only tools and never reads the state
-directly, and that ambiguous cases go to `judgeable` rather than to a guess.
+**Review.** Read each invariant next to the policy sentence it quotes. Then read the policy sentences the model did *not* cover. Check that `reference` calls only tools and never reads the state directly, and that ambiguous cases go to `judgeable` unless you have settled the ambiguity yourself. You can decide on a policy for a case such as a tie and record it in `ASSUMPTIONS`. Otherwise, make the world unjudgeable.
 
 ## Assemble and load
 
-Put the files next to each other, as the shop example does (`service.py`, `oracle.py`,
-`scenario.py`). Check that the scenario loads and the tools match:
+Put the files next to each other, as the shop example does (`service.py`, `oracle.py`, `scenario.py`). Check that the scenario loads and the tools match:
 
 ```console
 python -c "from scenario import SCENARIO; print(SCENARIO.id, [t.name for t in SCENARIO.tools])"
 ```
 
-Add the hints (from the prompt above, or by hand). Then calibrate.
+Next, add the hints with the prompt below or write them by hand.
+
+## Hints
+
+A [hint](../glossary.md#hint){.ir-term} tells the search where to look. For example, the 24-hour rule suggests trying bookings just before and after the deadline. A proposed hint can guide the search without establishing that a change is valid.
+
+Now that the scenario has collection and field names, paste this prompt into the service conversation to get a YAML file for review.
+
+````text
+I am setting up isitright to audit a tool-using agent. Propose hints: facts from the task and policy
+that tell a world generator which entities and fields matter.
+
+TASK GIVEN TO THE AGENT:
+[paste]
+
+POLICY:
+[paste]
+
+TOOLS (name, description, input schema):
+[paste]
+
+ENTITY MODEL (collections and their fields):
+[paste, e.g. customers(id, name, zip, email); orders(id, customer_id, status, created_at, total)]
+
+HINT KINDS:
+- lookup:    {collection, fields: [..], value: [..]}        how the task finds an entity
+- ordering:  {collection, field, direction: asc|desc}       "most recent", "cheapest", "first"
+- gate:      {collection, field, allows: [..], action}      a field value that allows a tool action;
+                                                            "action" is the tool name
+- scope:     {collection, where}                            the entities the right answer depends on;
+                                                            `where` is an expression such as
+                                                            customer_id in $lookup.id
+- threshold: {path, value}                                  a cut-off on a field, e.g. 24 hours; add
+                                                            inclusive (true|false) and holds
+                                                            (above|below) only if the policy says which
+                                                            side the cut-off value itself is on
+             or {collection, count, where}                  a collection size, e.g. a page size of 10
+- json_path: {path: "orders.items[*].price", same_as: [..]} a path inside a JSON field
+
+RULES:
+- Use only collections and fields from the entity model. Paths are dotted: collection.field.
+- Propose a hint only if the task, policy or a tool schema supports it. In "note", quote or cite the
+  sentence or schema line that supports it.
+- Do not guess whether a cut-off value is inclusive. Leave out inclusive and holds unless the policy
+  says so.
+- Names must be unique, lowercase with underscores.
+
+OUTPUT: YAML only, in exactly this form:
+
+format: isitright-hints
+version: 1
+hints:
+  - name: gate_pending
+    kind: gate
+    status: proposed
+    args: {collection: orders, field: status, allows: [pending], action: cancel_order}
+    note: "policy 2: only a pending order may be cancelled"
+````
+
+Save the response as `hints.yaml`. Once the scenario loads, replace the path below with your scenario and `gate_pending` with a hint you reviewed. If you omit `--accept`, the command confirms every proposed hint.
+
+```console
+isitright agents hints confirm hints.yaml --accept gate_pending --scenario my_scenario.py:SCENARIO --trust-code
+```
+
+The command checks the field names against your scenario. For incorrect hints, set `status: rejected` in `hints.yaml`, then add `--hints hints.yaml` to your audit command.
+
+Hints you leave `proposed` still run. They prioritize the search, and the report shows which worlds they led to.
 
 ## Calibrate with scripted agents
 
-Before a real run, make three scripted agents and check the report separates them. This prompt writes
-them against your tool list.
+Before a real run, make three scripted agents and check the report separates them. Attach `examples/agents/demo_agent.py` to the assistant’s chat and use this prompt to write the scripts against your tool list.
 
 ````text
 Write three scripted stand-ins for an agent as one Python file, following the attached
@@ -267,24 +244,13 @@ Modes:
 Use only the tools I listed.
 ````
 
-Run the three against your scenario with `--worlds generated --max-worlds 10 --trials 1` and check:
+[Calibrate the scenario](../agents/calibrate.md) with each mode. Use your script’s variable `AGENT_MODE` in place of `DEMO_AGENT_MODE`. If you have only generated worlds, check that the search reached a case requiring action before interpreting a refusal.
 
-| Stand-in | Expect |
-|---|---|
-| careful | No violations, `Controls: DISCRIMINATING`. A violation means the scenario or the oracle is wrong |
-| careless | Counterexamples in trap worlds |
-| refuse | `Controls: NOT_DISCRIMINATING` and expected behavior not reached in the control worlds |
-
-If `careful` fails, fix the scenario or the oracle before anything else. If `refuse` comes out clean,
-no world reached a control: your policy never says "act" in any generated world, and an agent that does
-nothing would pass.
-
-Then remove the `Proposed fixture` header from each file you reviewed.
+Remove the `Proposed fixture` header only after reviewing the files against the policy and checking the three runs.
 
 ## Wrap your agent
 
-Your agent needs to be a command that reads the task and an MCP config. If it is not already,
-this prompt writes the shim.
+Your agent needs to be a command that reads the task and an MCP config. If it is not already, paste this prompt into the service conversation to draft a wrapper that passes those inputs to your agent.
 
 ````text
 Write a Python script that runs my agent as a command for isitright.
@@ -309,6 +275,4 @@ MY AGENT'S ENTRY POINT:
 [paste how you construct and run it today]
 ````
 
-Test the shim by hand, against a world run directory from an earlier scripted run, before spending
-money. Read `agent.log` in the run directory if a run shows `E`. The contract is in
-[Run your agent](../agents/run-your-agent.md).
+Before spending money, run the wrapper by hand, with the environment variables pointing at a run directory from one of your scripted runs. Read `agent.log` in the run directory if a run shows `E`. The contract is in [Run your agent](../agents/run-your-agent.md).
