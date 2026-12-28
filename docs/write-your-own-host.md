@@ -3,7 +3,7 @@
 !!! warning "Experimental"
     The extension interfaces are public but may change until a pack has been written by someone other than its author. This page describes what the 0.6 data pack and the example below rely on.
 
-A host makes a world available to the thing under test and says how faithfully. The shape fits any tool that takes files in and writes a table out: a statistics package, a command-line converter, a scientific program. The example in [`examples/hosts/table_cli/`](https://github.com/isitright-ai/isitright/tree/main/examples/hosts/table_cli) wraps a small command-line analysis program (a stand-in for a package such as SPSS). It imports only from `isitright.core`.
+A host makes a world available to the thing under test and says how faithfully. The shape fits any tool that takes files in and writes a table out: a statistics package, a command-line converter, a scientific program. The example in [`examples/hosts/table_cli/`](https://github.com/nicpo/isitright/tree/main/examples/hosts/table_cli) wraps a small command-line analysis program (a stand-in for a package such as SPSS). It imports only from `isitright.core`.
 
 ## What you provide
 

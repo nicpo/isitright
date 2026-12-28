@@ -3,7 +3,7 @@
 !!! warning "Experimental"
     The extension API (`isitright.core.*`) is public and marked experimental until a pack is written
     by someone other than its author. Expect changes before 1.0. If you build on it, pin the
-    version and read the [changelog](https://github.com/isitright-ai/isitright/blob/main/CHANGELOG.md)
+    version and read the [changelog](https://github.com/nicpo/isitright/blob/main/CHANGELOG.md)
     before upgrading.
 
 You can extend isitright without writing a pack. A custom mutator, constraint, [hint](../concepts/hints.md) kind, [oracle](../concepts/oracles-and-roles.md) or

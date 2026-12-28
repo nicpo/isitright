@@ -118,7 +118,7 @@ What the two automatic workflows need, once (neither is set up by the repository
 
 What **Publish distributions** needs, once:
 
-- **Trusted Publishers on TestPyPI and on PyPI**: owner `isitright-ai`, repository `isitright`,
+- **Trusted Publishers on TestPyPI and on PyPI**: owner `nicpo`, repository `isitright`,
   workflow `publish.yml`, environment `testpypi` on TestPyPI and `pypi` on PyPI. No API token is
   stored in GitHub; the publishing jobs request short-lived credentials. An index where the project
   does not exist yet takes a pending publisher.

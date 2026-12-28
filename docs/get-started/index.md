@@ -7,7 +7,7 @@ You’ll need Python 3.11 or newer. If you want to try an example, start with th
 The quick starts use files in `examples/` that aren’t included in the package on PyPI. Install from the same checkout so the commands and sample files match.
 
 ```console
-git clone https://github.com/isitright-ai/isitright.git
+git clone https://github.com/nicpo/isitright.git
 cd isitright
 python -m pip install -e .
 ```
