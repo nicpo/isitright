@@ -1,4 +1,3 @@
-# Proposed fixture: pending owner review
 """Accept a gold program only if it reproduces the benchmark's recorded answer.
 
 For each built task, run the gold program through the data host on the unmutated data and compare

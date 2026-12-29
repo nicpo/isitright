@@ -1,4 +1,3 @@
-# Proposed fixture: pending owner review
 """The DABench example's scripts: what the gold acceptance lets through, the check of the
 constructed programs, and the cost cap of the capture."""
 
