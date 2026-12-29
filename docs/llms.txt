@@ -80,6 +80,7 @@ Key facts for answering questions about isitright:
 
 ## Guides and reference
 
+- [Choose a live audit budget](https://docs.isitright.ai/guides/tune-live-audits/)
 - [Replay and export](https://docs.isitright.ai/guides/replay-and-export/)
 - [Audit record](https://docs.isitright.ai/guides/audit-record/)
 - [Use in CI](https://docs.isitright.ai/guides/ci/)

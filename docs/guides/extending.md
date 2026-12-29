@@ -1,126 +1,90 @@
 # Write a mutator or host
 
-!!! warning "Experimental"
-    The extension API (`isitright.core.*`) is public and marked experimental until a pack is written
-    by someone other than its author. Expect changes before 1.0. If you build on it, pin the
-    version and read the [changelog](https://github.com/isitright-ai/isitright/blob/main/CHANGELOG.md)
-    before upgrading.
+Suppose a sales report drops the fractional part of every average. If all the averages in your example are whole numbers, the report looks right. You could expose the mistake by changing a sale by one cent. Or you might already have the right test data and need a way to run the reporting program.
 
-You can extend isitright without writing a pack. A custom mutator, constraint, [hint](../concepts/hints.md) kind, [oracle](../concepts/oracles-and-roles.md) or
-host gets search, validity checks, [minimization](../concepts/minimization-and-replay.md), replay and reporting from the core.
-
-| You want | Extend | Reuse |
-|---|---|---|
-| A new kind of perturbation | A `Mutator` | [Entity model](../concepts/worlds-and-mutations.md#the-entity-model), families, search, validity, reports |
-| A world the generic families cannot express | A `Mutator`, over entities or an opaque state | Everything else |
-| A new execution environment (a statistics package, a spreadsheet engine) | A `Host` | Entity model, families, search, minimization, comparison, reports |
-| A new domain rule | A constraint | Search steers by it and rejects by it |
-| A new kind of task knowledge | A hint kind | Prioritization and provenance |
+| What you need | Where to start |
+|---|---|
+| Try a new change to the data | A *mutator* proposes edits. Try the example below. |
+| Run a program in a different environment | A [host](../write-your-own-host.md) loads the data and gives the program access to it. |
+| Restrict the records that can occur | Add a [constraint](../concepts/validity-and-fidelity.md#constraints-saying-what-is-allowed). |
+| Tell the search which fields matter | Use a [hint](../glossary.md#hint){.ir-term}. |
+| Decide what output to expect | Supply an [oracle](../concepts/oracles-and-roles.md). |
 
 ## A mutator
 
-A mutator proposes mutations given the spec, the current world and the hints. A mutation is data:
-it holds edits, so it can be composed, minimized and explained.
+From the repository root, use the sales table from the [command-line host example](../write-your-own-host.md). The following Python code proposes adding one cent to each sale separately, then applies just the first proposal. You can check the changed amount before running the reporting program.
 
 ```python
+from collections.abc import Iterator
+
+from examples.hosts.table_cli.host import HINTS, SPEC, initial_state
+from isitright.core.hints import Hints
 from isitright.core.mutations import Mutation, SetField, World
+from isitright.core.spec import WorldSpec
 
+class AddCent:
+    family = "add_cent"
+    target = "state"
+    consumes = frozenset()
 
-class HalvePrice:
-    family = "halve_price"  # the name reports use
-    target = "state"  # "state", "response" or "timing"
-    consumes = frozenset()  # the hint kinds this family reads
-
-    def propose(self, spec, world, hints):
-        for booking in world.state.entities("bookings"):
+    def propose(self, spec: WorldSpec, world: World, hints: Hints) -> Iterator[Mutation]:
+        """Propose one edit per sale in this world, independent of spec and hints."""
+        for sale in world.state.entities("sales"):
+            if sale["amount"] is None:
+                continue
             yield Mutation(
                 family=self.family,
-                description=f"bookings[{booking['id']!r}].price halved",
-                edits=[
-                    SetField(
-                        collection="bookings",
-                        key=booking["id"],
-                        path=["price"],
-                        value=booking["price"] // 2,
-                    )
-                ],
-                touches=["bookings.price"],
+                description=f"Add one cent to sale {sale['id']}",
+                edits=[SetField(
+                    collection="sales",
+                    key=sale["id"],
+                    path=["amount"],
+                    value=round(sale["amount"] + 0.01, 2),
+                )],
+                touches=["sales.amount"],
             )
+
+base = World(initial_state())
+change = next(AddCent().propose(SPEC, base, HINTS))
+changed = base.apply(change)
+print(change.description)
+print(changed.state.entities("sales")[0]["amount"])
 ```
 
-The core calls `propose` on the base world, and again on every composed parent, so the second
-mutation of a depth-two path can act on what the first created. A family that raises is skipped and
-noted in the report. A mutation that breaks a rule is rejected by validity checking, not by you.
+```text
+Add one cent to sale 1
+10.01
+```
 
-To run it on a [scenario](../agents/write-a-scenario.md)'s spec directly, hand it to `search` with an `evaluate` function that runs
-your subject and oracle and returns a verdict:
+The northern sales are now 10.01 and 20, so their mean is 15.005. To check the program, run this in the same session.
 
 ```python
-from isitright.core.search import Evaluation, Verdict, search
-from isitright.core.stochastic import Budget
+from examples.hosts.table_cli.host import CliTableHost, compare
 
-
-def evaluate(candidate, validity):
-    state = candidate.world.state
-    ...  # run your subject and the oracle on this world, then compare
-    return Evaluation(Verdict.DISAGREE, validity)  # or AGREE, INCONCLUSIVE, ERROR, REJECTED
-
-
-result = search(
-    spec, World(base_state), hints, [HalvePrice()], evaluate, budget=Budget(attempts=50)
-)
-print(result.attempts, result.executed, result.findings)
+with CliTableHost().prepare(SPEC, changed) as prepared:
+    print(compare(changed.state, prepared.run([])).matches)
+    print(compare(changed.state, prepared.run(["--integer-mean"])).matches)
 ```
 
-`Verdict.INCONCLUSIVE` (the comparison could not decide) is never a counterexample. `search` also takes
-`seed`, `depth` (default 2), `stop_on_first`, and a `progress` callback. The built-in families live in
-`isitright.core.families` and are the best reference for hint-driven proposals.
+```text
+True
+False
+```
 
-Three levels of extension, in order of effort:
+The second run truncates the mean to 15. You’ve checked one edit by hand. To have the search try all proposals, replace `default_mutators()` with `[AddCent()]` in the example’s `search` call. Its `evaluate` function runs the program and returns an `Evaluation` with the verdict and validity.
 
-1. **Parameterize** a built-in family: custom boundary values, target fields, cluster definitions.
-2. **Compose** families into a named mutator ("duplicate customer with a newer pending order").
-3. **Implement** the `Mutator` protocol, as above.
+The search checks proposed worlds against the rules and can call `propose` again on an already changed world. For example, a second edit could affect a newly copied sale. If a family raises an exception, check the report for a skipped family. An `INCONCLUSIVE` comparison doesn’t establish a counterexample.
 
 ## A host
 
-A host makes a world available to a subject and declares how faithful it is:
-
-```python
-from contextlib import contextmanager
-from isitright.core.hosts import Fidelity
-
-
-class SpssHost:
-    fidelity = Fidelity.NATIVE_ISOLATED
-
-    @contextmanager
-    def prepare(self, spec, world):
-        path = write_sav_file(world.state)  # your code: entity state -> the tool's input
-        try:
-            yield path  # the handle the subject receives
-        finally:
-            cleanup(path)
-```
-
-A subject (anything with `run(handle, task)`) and an oracle (`judge(task, before, run)`) plug in the
-same way. Two working examples are in the repository: the SQL pack's `SqliteHost.run_pair`, and the
-MCP pack's `ServiceRuntime`. Write the host so a world never touches your real data or systems:
-a disposable instance, an in-process engine, or inline text.
+The `prepare` block above creates a temporary CSV file and gives the subject a handle for running the program. If your program reads a spreadsheet instead, change how the host loads each world. Keep the search and comparison if the expected result stays the same. See [Write your own host](../write-your-own-host.md).
 
 ## Hint kinds and constraints
 
-```python
-from isitright.core.hints import HintKind, register_hint_kind
+Before creating a hint kind, check the [built-in kinds](../concepts/hints.md#hint-kinds). To register a new one, pass a `HintKind` to `register_hint_kind` in `isitright.core.hints`. List the kinds your family reads in `consumes`. The example needs none.
 
-register_hint_kind(HintKind("freshness", check=my_check))  # check(schema, hint) raises ModelError
-```
-
-A family reads the kinds it lists in `consumes`. A constraint that declares a value domain steers
-generation; a plain Python predicate is **check-only** and listed under `unused_rules` in the
-report, so generation cannot use it.
+A constraint that specifies allowed values can guide generation. A Python predicate can reject a proposed world but can’t tell the search which values to try. In a SQL case report, you’ll find these rules under **Rules generation could not use (check-only)**.
 
 ## Trust
 
-Mutators, oracles, validators and hosts are Python. They run only with explicit trust
-(`--trust-code`), and configuration files never load code.
+Review extensions before running them. Direct imports execute Python in your process. The CLI requires `--trust-code` for scenarios that load Python. The core extension interfaces are experimental, so pin the version you test and check the [changelog](https://github.com/isitright-ai/isitright/blob/main/CHANGELOG.md) before upgrading.

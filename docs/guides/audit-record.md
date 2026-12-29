@@ -1,107 +1,61 @@
 # Publish an audit record
 
-An audit report holds your eval set: queries, schemas, data, questions, case ids, error messages.
-It is not something to commit to a public repository. An **audit record** is the part you can
-publish: how many cases isitright audited and what it found, in numbers, plus a digest that lets you
-prove later which audit the numbers came from.
-
-Every audit writes one, next to its full report, for every pack (`sql check`, `sql suite`,
-`agents run`, `data check`, `data audit`, `research check`):
-
-| File | What it is | Commit it? |
-| --- | --- | --- |
-| `audit-record.json` | The record, as data | Yes |
-| `audit-record.md` | The same, as a page a reader can follow without knowing the project | Yes |
-| `audit-record.salt` | The secret that checks the digest | **No** |
-
-The full report and the salt stay private, in the output directory of the audit.
+You want readers of an eval set to see how many cases you audited without sharing the questions or the database. Every pack writes an *audit record* alongside the report. You can publish the counts and keep the evidence needed to verify them privately.
 
 ## What it says
 
-```text
-isitright audit record
+In the [invoice suite](../sql/audit-a-suite.md), the audit found two counterexamples in three cases. The headline tells you how often the search came up empty. It found no counterexample in **33.3% of cases (1 of 3)**. That doesn’t establish that the remaining answer is correct.
 
-On 2026-12-15, isitright (the version) audited 100 cases of an eval set (sql, suite). The cases are not
-published.
+| Outcome | What the reader learns |
+|---|---|
+| No counterexample found | The search found no disagreement within its budget. |
+| Counterexample found | The audit established a disagreement under the pack’s rules. |
+| Observed failure | A run failed without establishing a higher failure rate. |
+| No verdict | The audit couldn’t settle the case. |
+| Not supported | The audit couldn’t handle this input. |
 
-No counterexample was found in 91.0% of the cases (91 of 100). That is not proof that those cases
-are correct: the search is bounded.
-```
+The record includes the date, versions, pack, SQL engine where applicable, shared settings and range of actual attempt counts. A missing setting may have varied across cases. Check the full report for native confirmation of an emulated result.
 
-The percentage is a share of cases in which the search found no counterexample. It is not a pass
-rate, and the record never calls it one. Each outcome is explained in the page:
+<span id="what-it-does-not-say"></span>
 
-| Outcome | Meaning |
-| --- | --- |
-| No counterexample found | isitright searched and found no situation in which the case breaks. The search is bounded, so this is not proof |
-| Counterexample found | isitright built a situation (a database state, or an environment for an agent) in which the case breaks |
-| Observed failure | A run of an agent failed in a changed environment, but no counterexample was established |
-| No verdict | isitright could not settle the case, for example because the query is ambiguous, a run timed out, or the case depends on something isitright could not pin down |
-| Not supported | The case uses something isitright cannot run yet |
+## Decide what you can share
 
-Besides the counts the record has the date, the isitright and report-schema versions, the pack, the
-engine (SQL), the shared comparison settings, the fewest and most attempts a case took, and the
-digest. The attempts are the attempts that were made, not the budget that was configured. The
-settings are shared settings only: a setting that the cases do not all share is not listed, and a
-setting that is not listed is not "disabled", "irrelevant" or "at its default": it is unknown. When the
-engine is DuckDB, the evidence is emulated: DuckDB runs other databases as an emulation, so a
-counterexample found there is not confirmed on the real engine.
+The record omits case IDs, questions, code, data, file paths, seeds and error messages. Check the counts before publishing them. In a one-case suite, the totals reveal exactly how that case turned out.
 
-## What it does not say
+| File | Where it belongs |
+|---|---|
+| `audit-record.json` and `audit-record.md` | In the public repository if the counts are safe to share. |
+| `audit-record.salt` and the full JSON report | Together in private storage. You need both for verification. |
 
-Not recorded: case ids, questions, queries, programs and agent code, table and column names, data
-and worlds, findings, headlines and error messages, the random seed, and paths and the names of
-databases and files. This is a property of the model, not of a filter: every field is a number, a
-fixed word, a version, a date, a short list of settings from a closed list, or a digest, and the
-model refuses any other field or value (`schemas/audit-record-1.schema.json`). A test fills an audit
-with marker strings and fails if one reaches a record.
-
-The record contains no explicit per-case outcomes. However, aggregate counts may reveal individual
-outcomes when combined with other information about the suite. For example, a suite of one case, or a
-count that someone can match against a public benchmark, says what happened to those cases. The record
-cannot be used to repeat the audit. Publish it only when the counts and the number of cases may be
-public.
+Keep the output directory and `*.salt` out of version control. On Windows, choose a folder only you can read. If you select `--format markdown`, the audit still writes a record but won’t save the JSON report you need later.
 
 ## Put it in the repository of an eval set
 
+After running the [SQL suite example](../sql/audit-a-suite.md), use its output directory to create the two files you can commit.
+
 ```console
-isitright record publish out/ .isitright
+isitright record publish artifacts/first-suite .isitright
 ```
 
-reads `audit-record.json` from the audit's output directory `out/`, checks that it is a valid record,
-and writes the validated record and a Markdown page generated from it into `.isitright/`. It never
-copies a file as it is, never writes the salt (it refuses a destination that already holds one), and
-refuses a record that has any field or value outside the model. Add `audit-record.salt` and the output
-directory to `.gitignore` (isitright's own `.gitignore` already lists the salt), then commit
-`.isitright/`.
-
-The salt is created with owner-only permissions where the system supports them. Windows does not apply
-POSIX file modes, so the owner-only setting does not apply there: keep the output directory in a folder only you
-can read.
+The command validates the JSON against the record schema and regenerates the Markdown. It refuses a destination containing the salt. Review the files in `.isitright/` before committing them.
 
 ## Check a record
 
-Whoever holds the full report and the salt can confirm that a record describes that report:
+To check that the published counts belong to this run, use the private report and salt from the same directory.
 
 ```console
-isitright record verify .isitright/audit-record.json out/suite_report.json --salt-file out/audit-record.salt
+isitright record verify .isitright/audit-record.json artifacts/first-suite/suite_report.json \
+  --salt-file artifacts/first-suite/audit-record.salt
 ```
 
-It recomputes the counts, the settings and the digest from the report and says what differs
-(exit code 1), or that the record describes the report (exit code 0). The digest is a keyed hash
-(HMAC-SHA-256) of every audited case's id, task and inputs. A match proves that the record was made from
-that report, with that secret key (the salt). It does not prove that the audit was run honestly, that the eval set is any
-good, or who made the record. Without the salt nobody can recompute the digest, so nobody can confirm a
-guess of your eval set, not even from a public benchmark, and nobody can use the digest to look for the
-set. With the salt and the report, an auditor you trust can.
+```text
+The record describes this report: 3 cases, the same outcomes and the same digest of the cases.
+```
 
-Verification needs the full JSON report. With `--format markdown`, isitright writes the Markdown report
-only and the record says so on the command line: the audit is recorded, but it cannot be verified later
-unless you also keep the JSON report. isitright does not write an extra private JSON file for that case.
+A match returns `0`. A mismatch returns `1` and the command tells you what differs.
 
-!!! warning "What this does not protect against"
-    A record is not signed. Anyone can edit the JSON file in a repository; the edit shows in the
-    version history, and `record verify` shows it to anyone who has the report and the salt. The record
-    gives the day it was made, not the time, so it cannot order two audits made on one day. A salt that
-    leaks lets someone who also holds a guess of the set confirm it. Keep the salt as you keep any
-    secret, and use a new audit (a new salt) if it is exposed.
+??? note "What a reviewer can verify"
+
+    The command recomputes the outcomes, settings and a keyed digest (HMAC-SHA-256) of the case IDs, tasks and inputs. A match connects the record to that report. It can’t establish who ran the audit or whether they chose representative cases. The record gives the day of the audit, so it can’t order runs made on the same day.
+
+    Anyone with the salt can check a guess about the inputs against the digest. If the salt leaks, run a fresh audit to generate a new one.

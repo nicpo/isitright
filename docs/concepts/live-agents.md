@@ -65,41 +65,7 @@ The 10% share is a heuristic. Its usefulness is not established outside the shop
 | 30 consecutive worlds with nothing new | 288 | 5 of 21 |
 | 10% of the ranked worlds | 4,789 | 21 of 21 |
 
-To compare rules on your own scenario, use a scripted agent first. It shows where that script’s mistakes occur in the ranking. A different agent may make different mistakes.
-
-??? note "Compare stopping rules on one recorded audit"
-
-    From the repository root, with the [agent quick start](../get-started/agents.md) dependencies installed, run the shop’s careful script on just two worlds. Disabling both patience rules lets you try different stopping points later.
-
-    ```console
-    isitright agents run \
-      --trust-code \
-      --scenario examples/agents/shop/scenario.py:SCENARIO \
-      --agent-command "python examples/agents/shop/scripted_agent.py" \
-      --worlds generated \
-      --attempts 300 \
-      --max-worlds 2 \
-      --trials 1 \
-      --no-sequential \
-      --stratum-patience 0 \
-      --run-patience 0 \
-      --max-runs 5 \
-      --output-dir artifacts/tuning-run
-    ```
-
-    Compare the rules on the saved report. This command makes no new agent calls.
-
-    ```console
-    isitright agents stopping \
-      --report artifacts/tuning-run/report.json \
-      --trust-code
-    ```
-
-    Every setting runs both worlds (`2/2`) and keeps zero of zero findings (`0/0`). That checks the setup, but two worlds can’t distinguish rules that all wait at least 30 worlds. To choose a setting, repeat the exercise with a script that makes mistakes and raise both `--max-worlds` and `--max-runs` within your budget.
-
-    Look for the smallest share that keeps findings in the groups you care about. The comparison can only include worlds the original audit ran. The data pack has no equivalent stopping-rule replay.
-
-    The default `--stratum-patience` stops a group after ten worlds without a finding. Set `--run-patience-share 0` to use only the fixed `--run-patience` count. Setting `--run-patience 0` disables that run rule.
+To choose limits for your agent, [compare stopping rules on a saved report](../guides/tune-live-audits.md#compare-stopping-rules). The comparison uses only the worlds your agent actually ran.
 
 A world with no judged run still consumes budget but adds no coverage and doesn’t advance either patience counter. Ten consecutive such worlds stop the group or the audit with the reason “no judged run.” The stopping-rule comparison rejects reports stopped by this limit. Check `worlds_run`, `worlds_judged` and the group’s `worlds_unjudged` before increasing the budget.
 

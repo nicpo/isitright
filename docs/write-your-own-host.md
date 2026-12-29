@@ -1,11 +1,31 @@
 # Write your own host
 
-!!! warning "Experimental"
-    The extension interfaces are public but may change until a pack has been written by someone other than its author. This page describes what the 0.6 data pack and the example below rely on.
+A *host* takes the records for one audit run and makes them available to your program. If your program reads a CSV file and writes a table, you can give it a fresh directory for each run and compare the output with an independent calculation.
 
-A host makes a world available to the thing under test and says how faithfully. The shape fits any tool that takes files in and writes a table out: a statistics package, a command-line converter, a scientific program. The example in [`examples/hosts/table_cli/`](https://github.com/isitright-ai/isitright/tree/main/examples/hosts/table_cli) wraps a small command-line analysis program (a stand-in for a package such as SPSS). It imports only from `isitright.core`.
+!!! example "Scenario: A regional sales report"
+
+    The northern sales are 10 and 20. The mean is 15, so a program that drops the fractional part gets the answer right. Add another sale of 10 and the mean becomes 13⅓. Now the program reports 13.
+
+From the repository root, run this Python example to see which records expose the mistake. It uses the [table program and its host](https://github.com/isitright-ai/isitright/tree/main/examples/hosts/table_cli) and needs no live agent.
+
+```python
+from examples.hosts.table_cli.host import audit
+
+result = audit(["--integer-mean"])
+print(result["found"], result["rows"])
+print(audit([]))
+```
+
+```text
+True 3
+{'found': False, 'attempts': 159}
+```
+
+With truncation enabled, the audit kept three rows. With the ordinary calculation, it tried 159 changes without finding a disagreement. The core interfaces used here are experimental.
 
 ## What you provide
+
+Start by defining which rows the search can change. Then connect the program and tell the audit how to check its answer. The example lives in `examples/hosts/table_cli/host.py`.
 
 1. **An entity schema and a world spec.** Collections, typed fields, keys, and the domain rules that make a changed state valid.
 
@@ -32,39 +52,23 @@ A host makes a world available to the thing under test and says how faithfully. 
     )
     ```
 
-2. **A host.** An object with a `fidelity` and a `prepare(spec, world)` context manager that loads the state into whatever the tool reads and yields a handle to run it. The example writes the entities to `data.csv` in a temporary directory and yields a handle whose `run()` starts the program and reads `out.csv`.
+2. **A host.** Set `fidelity` to describe the execution environment. Implement `prepare(spec, world)` as a context manager. In this example it writes `data.csv` to a temporary directory and yields a handle to the program.
 
-    ```python
-    class CliTableHost:
-        fidelity = Fidelity.NATIVE_ISOLATED
+    The handle’s `run(extra)` method accepts a list of command-line arguments and returns the rows of `out.csv` as dictionaries. Exiting the context removes the temporary directory. [Try the handle directly](guides/extending.md#a-mutator).
 
-        @contextmanager
-        def prepare(self, spec, world):
-            with tempfile.TemporaryDirectory() as scratch:
-                ...  # write world.state.entities("sales") to scratch/data.csv
-                yield Prepared(Path(scratch), self.command)
-    ```
+3. **An [oracle](glossary.md#oracle){.ir-term}.** The `reference` function skips blank amounts and calculates the mean per region. The `compare` function checks the region names first and then compares the numbers with absolute and relative tolerances of `1e-9` for floating-point noise.
 
-3. **An oracle.** Here a reference function that recomputes the right table from the state, compared with a core comparator (`NumericComparator` states its tolerance and the basis for it).
-
-4. **Hints** that tell the search which collections and fields matter (`scope`, `column`, and the other kinds in `isitright.core.hints`).
+4. **Hints.** The `scope` hint selects the sales collection and the `column` hint identifies `sales.amount`.
 
 ## What you get
 
-`search` visits worlds from the core's mutation families in priority order, validating each against your rules, and calls your `evaluate` function. `minimize_world` shrinks a disagreeing world to the fewest rows that still disagree. `ReplayArtifact` and the report classes record the result. The example's whole audit is one function:
+The `search` function calls `evaluate` on eligible worlds. In this example, `evaluate` runs the program and returns `AGREE` or `DISAGREE` with the validity result. If it finds a disagreement, `minimize_world` tries removing rows while preserving the difference.
 
-```python
-found = search(SPEC, base, HINTS, default_mutators(), evaluate, budget=Budget(attempts=200))
-minimized = minimize_world(
-    SPEC, found.findings[0].candidate.world, base.state, disagrees, referenced=["sales"]
-)
-```
-
-On the example, a program with a truncating mean (`--integer-mean`) is found and shrinks to three rows or fewer. The same program without the defect is not found in 200 worlds, which is not a statement that it is correct.
+The example’s `audit` function returns `found` and either the remaining row count and `state` or the number of attempts. Inspect `result["state"]` to see the sales behind the first result.
 
 ## What to decide
 
-- **Fidelity.** `NATIVE_ISOLATED` means the real tool in a separate process. Say less if you emulate it.
-- **Where the program runs.** If you run code you did not write, use a separate process with a timeout and read the data pack's host (`isitright/packs/data/host.py`) for the limits and for what they do not protect against.
-- **Null and type conventions.** Decide how a missing value is written and read back, and test it at each boundary.
-- **The oracle's limits.** A reference program is an implementation. Report where it can be wrong.
+- **Fidelity.** The example runs the actual program in a separate process (`NATIVE_ISOLATED`). Choose the [fidelity](concepts/validity-and-fidelity.md#execution-fidelity) that describes your setup.
+- **Isolation.** A temporary folder keeps inputs separate. For untrusted code, review the [data host’s execution limits](data/run.md) and use an appropriate sandbox.
+- **Missing values.** Check how your program reads a blank field and whether the reference treats it the same way.
+- **Precision.** Choose a tolerance that fits the task. A rounding rule for published prices may differ from a rule for intermediate calculations.
