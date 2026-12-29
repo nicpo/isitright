@@ -9,7 +9,8 @@ each of the benchmark's ``common_answers`` with the program's values of the same
   a unit in the last place of the precision the question states for that answer, else of the
   label's own decimals;
 - all the values for a name are compared, as a multiset. Where a label lists each distinct value
-  once, the gold may hold further copies of those values, and no other value;
+  once, each label needs a different gold value, and the gold may hold further values that match a
+  label, and no other value;
 - names the gold reports and the label lacks are not judged (a label lists only some of the
   answers a question asks for); they are listed as ``unchecked_names``.
 
@@ -91,8 +92,8 @@ def matches(label: str, actual: object, stated: int | None) -> bool:
     return DataComparator(policy).compare(expected, actual).matches
 
 
-def pair_up(labels: list[str], values: list[object], stated: int | None) -> bool:
-    """Whether the values can be matched one to one with the labels."""
+def each_has_its_own(labels: list[str], values: list[object], stated: int | None) -> bool:
+    """Whether every label can be matched with a value no other label is matched with."""
     owner: dict[int, int] = {}
 
     def place(i: int, seen: set[int]) -> bool:
@@ -104,7 +105,7 @@ def pair_up(labels: list[str], values: list[object], stated: int | None) -> bool
                     return True
         return False
 
-    return len(labels) == len(values) and all(place(i, set()) for i in range(len(labels)))
+    return all(place(i, set()) for i in range(len(labels)))
 
 
 def differences_for(
@@ -117,13 +118,15 @@ def differences_for(
         wanted = sorted(v.strip() for v in labels[0].split(",") if v.strip())
         if wanted == sorted(map(str, have[0])):
             return []
-    if pair_up(labels, have, stated):
+    if len(labels) == len(have) and each_has_its_own(labels, have, stated):
         return []
     collapsed = len({to_value(v) for v in labels}) == len(labels) and len(have) > len(labels)
+    # a repeated value is one observation: it cannot stand for two labels whose tolerances overlap
+    distinct = [value for i, value in enumerate(have) if value not in have[:i]]
     if (
         collapsed
+        and each_has_its_own(labels, distinct, stated)
         and all(any(matches(v, value, stated) for v in labels) for value in have)
-        and all(any(matches(v, value, stated) for value in have) for v in labels)
     ):
         return []
     return [f"{name}: labels {labels}, gold {have}"]

@@ -1,4 +1,3 @@
-# Proposed fixture: pending owner review
 """Capture recorded programs from a real agent on the selected tasks (the owner runs this).
 
 It runs the agent on each task's original data, in a separate process that sees only the

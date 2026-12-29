@@ -53,8 +53,14 @@ def _script(name: str) -> ModuleType:
         # a label that lists each distinct value once allows copies of those values only
         (["1", "2"], ["2", "1", "2"], None, True),
         (["1"], ["1", "1"], None, True),
+        # each label needs its own value: 1.005 is within reach of both 1.00 and 1.01
+        (["1.00", "1.01", "3.00"], ["1.005", "3", "3", "3"], None, False),
+        (["1.00", "1.01", "3.00"], ["1.005", "1.005", "3", "3"], None, False),
+        (["1.00", "1.01", "3.00"], ["1.005", "1.012", "3", "3"], None, True),
+        (["1.00", "1.01", "3.00"], ["1.012", "1.005", "3", "3"], None, True),
         # a label that repeats a value lists them all
         (["1", "1", "2"], ["1", "2", "2"], None, False),
+        (["1.00", "1.00", "3.00"], ["1.004", "0.996", "3", "3"], None, False),
         (["1", "1", "2"], ["1", "1", "2", "2"], None, False),
         (["yes", "no"], ["No", "yes", "no"], None, True),
         (["yes", "no"], ["no", "maybe", "yes"], None, False),

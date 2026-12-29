@@ -1,4 +1,3 @@
-# Proposed fixture: pending owner review
 """An exported SQL case keeps the engine version its report recorded."""
 
 from __future__ import annotations

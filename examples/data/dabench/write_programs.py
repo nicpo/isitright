@@ -1,4 +1,3 @@
-# Proposed fixture: pending owner review
 """Write the constructed stand-in programs as recorded programs (JSONL).
 
 Every program is labeled ``constructed_stand_in``: constructed, not produced by an agent.

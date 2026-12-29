@@ -1,4 +1,3 @@
-# Proposed fixture: pending owner review
 """Constructed stand-ins for recorded programs. None of them is an external agent's output.
 
 CORRECT: one plausible program per task, written by the pack's author in the style of a
