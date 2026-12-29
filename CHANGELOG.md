@@ -7,6 +7,13 @@ Versions before 1.0 may break the API, the CLI and the report schema.
 
 Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by package.
 
+### SQL: an exported case keeps the engine version
+
+- `sql export` records the engine version of the report in each case, and `rerun_eval_case`
+  compares it with the engine it runs on. Before, `recorded_engine_version` was `None`, so
+  `version_matches` was `False` even on the same engine. A case exported earlier holds no
+  version and still reports `False`; export it again from its report.
+
 ### N13: scope and limits, and a clearer SQL validity message
 
 - The description changes to "Stress-test agent evals: Does your eval case still pass when the data changes?" in the README, the documentation home page, `llms.txt`, the package metadata and the command-line help.
