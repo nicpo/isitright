@@ -96,25 +96,30 @@ A release, step by step:
    from PyPI, run `isitright --version`, and run `isitright sql check`, `sql suite` and
    `sql replay` on the inputs of the [SQL quick start](docs/get-started/sql.md). The workflow
    installs from TestPyPI only, and checks only the version there.
-6. **Automatic:** the push to `main` starts **Sync main into develop**, which opens the pull request
-   that merges `main` back into `develop` from a branch `sync/main-<commit>-into-develop` and turns
-   on auto-merge. It merges itself when CI is green. If the branches conflict (only when `develop`
-   changed the same lines, for example the version), merge `develop` into the sync branch, resolve,
-   and push.
+6. **Automatic, then you:** the push to `main` starts **Sync main into develop**, which opens the
+   pull request that merges `main` back into `develop` from a branch `sync/main-<commit>-into-develop`
+   and turns on auto-merge. Open that pull request and select **Approve workflows to run**: CI on a
+   pull request opened with the built-in `GITHUB_TOKEN` waits for this approval. It merges itself
+   when CI is green. If the branches conflict (only when `develop` changed the same lines, for
+   example the version), the pull request is left for you: merge `develop` into the sync branch,
+   resolve, push, and merge it with a merge commit (not a squash or rebase, which would leave the
+   commit on `main` out of `develop`). A rerun of the workflow keeps an open pull request and turns
+   on auto-merge if it is off.
 7. **You:** start the next version on a branch from `develop` with
    `python tools/release.py X.Y.Z.dev0 --title "..."`.
 
-What the two automatic workflows need, once (neither is set up by the repository itself):
+What the two automatic workflows need, once (none of it is set up by the repository itself):
 
-- **A token secret named `RELEASE_PR_TOKEN`** (Settings, Secrets and variables, Actions). Pull
-  requests opened with the default `GITHUB_TOKEN` do not start CI, and both protected branches need
-  green CI. Use a fine-grained personal access token limited to this repository with the
-  permissions *Contents: read and write* and *Pull requests: read and write*, or a GitHub App token
-  with the same. Without the secret both workflows stop with an error before changing anything; a
-  dry run works without it.
-- **The repository setting "Allow auto-merge"** (Settings, General, Pull Requests), for step 6.
-  Without it the sync pull request is still opened, and the workflow fails with a message saying so;
-  merge it by hand.
+- **For Prepare release (step 2): a token secret named `RELEASE_PR_TOKEN`** (Settings, Secrets and
+  variables, Actions). Pull requests opened with the default `GITHUB_TOKEN` do not start CI on their
+  own, and `main` needs green CI. Use a fine-grained personal access token limited to this
+  repository with the permissions *Contents: read and write* and *Pull requests: read and write*, or
+  a GitHub App token with the same. Without the secret the workflow stops with an error before
+  changing anything; a dry run works without it. Sync main into develop does not use it.
+- **For Sync main into develop (step 6): two repository settings.** *Allow GitHub Actions to create
+  and approve pull requests* (Settings, Actions, General, Workflow permissions), so that the
+  workflow can open the pull request, and *Allow auto-merge* (Settings, General, Pull Requests).
+  When one is off, the run succeeds and its summary gives the next manual step, with a link.
 
 What **Publish distributions** needs, once:
 
