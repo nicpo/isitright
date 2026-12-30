@@ -1,88 +1,54 @@
 # Reviewing findings
 
-A finding says the subject and the [oracle](../concepts/oracles-and-roles.md) disagree on a valid world. Someone has to decide which one
-is wrong. isitright leaves `attribution_status` as `UNDETERMINED` for that reason, and this page is a
-workflow for the human step. An LLM can do the first read, and you make the call.
+A finding tells you where two results disagree. To decide what to fix, first work out what should have happened on the changed data. The report leaves `attribution_status` at `UNDETERMINED` so you can make that decision.
+
+!!! example "Scenario: Which order should the shop cancel?"
+
+    In the [shop walkthrough](../get-started/agents.md#step-3-check-an-ambiguous-order), two orders share the latest timestamp. The agent cancels `o4`. The reference leaves both orders alone. The customer asked for the most recent order, so where did the rule against choosing one come from?
+
+    The author wrote that rule in `ASSUMPTIONS` in `examples/agents/shop/oracle.py`. If your policy agrees, the agent made a mistake. If your policy says to break ties by order ID, the reference is wrong for your policy. Correct it before grading the agent. If the policy is silent, settle the tie rule before grading the agent.
 
 ## Checklist, in order
 
-Each answer changes how much weight the finding carries.
-
-1. **Is the world possible?** Read the minimized world (`counterexample.sql`, or the finding's
-   `world_diff`). Could this state exist in your system? If not, a rule is missing: add a
-   [domain constraint](../sql/domain-constraints.md) or a validity rule and rerun.
-2. **Is the right answer clear?** Read the question or task and work out the right output in this
-   world by hand. Is it unambiguous?
-3. **Which side matches it?**
-    - The subject (candidate query, agent) differs from the right answer: a **defect in the
-      subject**.
-    - The oracle (gold query, reference procedure) differs from the right answer: a **defect in the
-      reference**. Gold errors are common.
-    - Both are defensible: the **task or policy is ambiguous**.
-4. **[Fidelity](../concepts/validity-and-fidelity.md#execution-fidelity).** Is it `NATIVE_ISOLATED` or verified natively? If `EMULATED` and unverified, rerun
-   natively first. For `SIMULATED` agent runs, does your simulated tool match the real service on
-   the calls in the trace?
-5. **For agents: could the agent see the change?** `unobservable` means no read tool shows it. Then
-   it is a tool-contract finding.
-6. **For agents: how reliable?** Counts against the [baseline](../concepts/live-agents.md#baseline-first) and, if present, the `RATE_INCREASE`
-   decision. A single observed violation is a fact about that run, not a rate.
-
-The schema reserves these [attribution](../concepts/evidence.md#attribution_status) values for your decision: `AGENT_DEFECT`, `REFERENCE_DEFECT`,
-`AMBIGUOUS_TASK`, `POLICY_AMBIGUOUS`, `TOOL_CONTRACT_AMBIGUOUS` and `SIMULATOR_DEFECT`.
+1. **Could this situation happen?** Inspect the rows in `counterexample.sql` or compare the agent’s starting state with `world_diff`. Check which [rules covered the change](../concepts/validity-and-fidelity.md#what-covers-a-change). If a missing rule allowed an impossible case, add it and rerun.
+2. **What answer does the task require?** Calculate the answer or list the actions you expect before reading the reference. Note any assumption you needed.
+3. **Where did the results diverge?** Compare both queries or follow the trace to the first decision that conflicts with your answer. Check whether the agent could see the decisive fact through its tools.
+4. **Would the real system behave this way?** [Confirm an emulated SQL result](../sql/confirm.md) or compare simulated tool responses with the service contract. For research, check whether [another source supports the answer](../research/interpret.md).
+5. **How often did it happen?** For a live agent, compare failures on the original and changed data. A single failure can justify investigating the trace. A claim that the change raised the failure rate needs [paired evidence](../concepts/live-agents.md#observed-failure-versus-rate-claim).
 
 ## What to do with each outcome
 
-| Outcome | Action |
+Keep your [attribution](../concepts/evidence.md#attribution_status) alongside the case ID and the evidence for your decision.
+
+| What you found | What to do next |
 |---|---|
-| Defect in the subject | Keep the case as a regression test for your model or agent. [Export it](../guides/replay-and-export.md) |
-| Defect in the reference | Fix the gold query or procedure, then re-audit. Count it: reference defects are a result of the audit |
-| Ambiguous task or policy | Fix the wording, or add the world to the eval set with an explicit expected answer |
-| Impossible world | Add the missing rule; rerun |
-| Emulation artifact or unobservable change | Nothing to fix in the subject. Note it |
+| The agent missed a clear requirement (`AGENT_DEFECT`) | [Export the case](../guides/replay-and-export.md#export) and test the corrected agent. |
+| The reference gave the wrong answer (`REFERENCE_DEFECT`) | Correct the query or procedure and repeat the audit. |
+| The task or policy permits several answers (`AMBIGUOUS_TASK`, `POLICY_AMBIGUOUS`) | Clarify the task or accept each defensible answer. |
+| A tool hides a required fact (`TOOL_CONTRACT_AMBIGUOUS`) | Check what the service promises to expose. |
+| The simulation differs from the service (`SIMULATOR_DEFECT`) | Fix the simulation and rerun the trace on the corrected service. |
 
 ## First read with an LLM
 
-An LLM can summarize a finding and propose which side is wrong. Treat its answer as a hypothesis.
-Do not paste data you cannot share.
+For a second opinion, give an AI assistant the task and a sanitized copy of the changed records first. Wait for its answer before sharing either implementation.
 
-````text
-I am reviewing a counterexample from isitright, a tool that perturbs a database or a service and
-compares a candidate with a reference. Help me decide which side is wrong. Do not decide for me:
-give me the reasoning I can check.
+```text
+Given this task, policy and starting state, what should the result be? Show the calculation or the actions you expect. Identify any impossible records or decisions the policy leaves open.
 
-QUESTION OR TASK AND POLICY:
-[paste]
+[Task, policy and changed records]
+```
 
-REFERENCE (gold query or reference procedure):
-[paste]
+Then paste the next prompt in the same conversation.
 
-CANDIDATE (generated query, or the agent's recorded trace):
-[paste]
+```text
+Compare your answer with the two results below. Find the first expression or tool call that explains the difference. Which assumption does each side make? What fact would change your conclusion?
 
-THE MINIMIZED WORLD:
-[paste counterexample.sql, or the world_diff and the relevant part of state_before.json]
+[Reference and result]
+[Candidate query or agent trace and result]
+```
 
-BOTH OUTPUTS ON THAT WORLD:
-[paste]
-
-Answer in this order:
-1. Work out what the correct output is in this world, step by step, from the question or policy alone.
-   Do not look at the reference or candidate until you have done this.
-2. Compare: does the reference match your answer? Does the candidate?
-3. Name the exact expression or step where the two diverge, and what each assumes (for SQL: NULL
-   handling, duplicates, join type, ties, collation. For agents: which fact the agent did not
-   check, or which rule the reference applies that the policy does not state).
-4. Classify: candidate defect, reference defect, ambiguous task or policy, or impossible world. Say
-   how confident you are and what single fact would change your answer.
-5. If the world looks impossible, name the rule that is missing.
-````
-
-Verify step 1 yourself on the world. Models will often agree with the reference by default, so
-check that the answer to step 1 came from the question and not from the gold query.
+Check the cited expression or call yourself before recording a decision.
 
 ## Reviewing at scale
 
-- Start with the top of the suite report: domain-validated counterexamples first.
-- Keep a short table of your decisions per case id (candidate defect, reference defect, ambiguous,
-  impossible). The share of reference defects is itself worth knowing about your eval set.
-- Review a stratified sample if there are many findings: by family, by [validity tier](../concepts/validity-and-fidelity.md#validity-tiers), by case.
+Group findings by case, change and [validity tier](../concepts/validity-and-fidelity.md#validity-tiers). Start with changes covered by domain rules, then sample the other groups too. If several cases fail because of the same reference error, fix it once and rerun the affected cases.

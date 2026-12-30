@@ -1,26 +1,18 @@
 # Quick start: data analysis
 
-You will audit two recorded programs against a small data task, read the counterexample,
-[replay](../guides/replay-and-export.md) it and export it as an eval case. It runs offline: no API
-key, no model call, nothing to download. The two programs are constructed stand-ins that were written
-by hand for this page (not by an agent); the task is a six-row table and a reference program.
+When a customer places an order without a recorded amount, should that order count toward the average? Two programs that agree on today’s sales can answer this differently tomorrow.
 
-Run these from a clone of the repository (see [Install](index.md)), with the `data` extra:
+You’ll run two hand-written Python programs offline, inspect the two rows that make them disagree, then replay and export the example. From the repository root, install isitright with the data extra.
 
 ```console
-pip install "isitright[data]"
+python -m pip install -e ".[data]"
 ```
 
-## 1. Look at the task
+<span id="1-look-at-the-task"></span>
 
-A task is a directory: the question, the data and the reference ("gold") program. This one is in
-`examples/data/quickstart/orders`.
+## Step 1. Find the original answer
 
-```text
-task.yaml   id: orders; question: What is the mean amount of the north region? Round to 2 decimal places.
-gold.py     the reference program
-data/orders.csv
-```
+In `examples/data/quickstart/orders/task.yaml` the question asks “What is the mean amount of the north region? Round to 2 decimal places.” Here are the six orders in `data/orders.csv`.
 
 ```text
 order_id,region,amount
@@ -32,15 +24,15 @@ order_id,region,amount
 6,east,
 ```
 
-The reference drops missing amounts, then takes the mean of the north rows:
-`north = df[df["region"] == "north"]["amount"].dropna()`. On this data the answer is 23.33.
+The reference drops missing amounts, then takes the mean of the north rows: `north = df[df["region"] == "north"]["amount"].dropna()`. On this data the answer is 23.33.
 
-`examples/data/quickstart/programs.jsonl` holds two recorded programs, the code an agent would have
-executed. Both print 23.33 on this table, so both match the reference on the original data. The
-first divides the sum by the number of north rows (`sum() / len(north)`); the second uses
-`.mean()`.
+`examples/data/quickstart/programs.jsonl` holds two recorded programs, the code an agent would have executed. Both print 23.33 on this table, so both match the reference on the original data. The first divides the sum by the number of north rows (`sum() / len(north)`); the second uses `.mean()`.
 
-## 2. Audit the programs
+<span id="2-audit-the-programs"></span>
+
+## Step 2. Audit the programs
+
+Run the recorded programs on up to 100 changes each. The `--reuse 50` option lets the audit reuse a Python process for up to 50 runs. Use `--trust-code` only for programs you trust. isitright doesn’t fully isolate it from your computer.
 
 ```console
 isitright data check examples/data/quickstart/orders --programs examples/data/quickstart/programs.jsonl \
@@ -53,23 +45,15 @@ orders:run-2: NOT_FOUND_WITHIN_BUDGET
 2 program(s) checked, 1 with a minimized disagreement. Report: artifacts/quick-start-data
 ```
 
-**What `--trust-code` means.** The recorded programs are code, and the audit runs them on your
-machine. Without the flag nothing runs. With it, each run goes to a separate process with a
-temporary directory, a scrubbed environment (no API keys), a timeout and an approximate memory
-limit (a watchdog reads memory periodically and stops a program only after it has passed the limit, so
-this is approximate protection, not a guaranteed upper bound on memory), and an in-process hook that blocks network access, new processes
-and writes outside that directory. **This is not a sandbox**: native extensions and `ctypes` get around the hook. Use the flag on programs you
-trust, or inside a container or VM without network access. See [Data analysis](../data.md).
+??? note "Before you audit your own programs"
 
-## 3. Read the finding
+    isitright limits how long each program runs and how much memory it uses. On Linux and macOS it checks memory at short intervals, which gives approximate protection, not a guaranteed upper bound on memory. See [what the limits protect](../data/run.md#the-host-and-what-it-does-not-protect).
 
-`artifacts/quick-start-data/report.md` says, for the first program:
+<span id="3-read-the-finding"></span>
 
-```text
-Program and reference diverge after a boundary mutation. Difference: answer[northmean]:
-expected 25.0, got 12.5 (tolerance: question asks for 2 decimal places: one unit in the last place).
-Gold answer: {'north_mean': 25.0}; program answer: {'north_mean': 12.5}.
-```
+## Step 3. Explain the disagreement
+
+In `artifacts/quick-start-data/report.md`, find `orders:run-1`. The reference returned 25.0 and the program returned 12.5. Why did the program halve the answer?
 
 The minimized world, `artifacts/quick-start-data/findings/orders_run-1_1/orders.csv`, has two rows:
 
@@ -79,26 +63,20 @@ order_id,region,amount
 6,north,
 ```
 
-One row of the east region became north (the mutation) and it has a missing amount, which the
-original file already allowed (row 6 has none). The reference averages the one known amount, 25.0.
-The program divides 25.0 by 2 rows and gets 12.5. On the original data no north row is missing an
-amount, so the two agreed.
+The audit moved order 6 from east to north, then minimized the example by removing the other four rows. The order’s amount was already missing. On the original data, every north order had an amount, so both calculations used the same denominator.
 
-What the report states beside the disagreement:
+| Calculation | What it counts now | Average |
+|---|---|---|
+| Reference and second program | One known amount | 25 ÷ 1 = 25 |
+| First program | Two orders | 25 ÷ 2 = 12.5 |
 
-- **Comparison policy and its basis.** Numbers are compared with a tolerance of one unit in the last
-  place of the decimals the question asks for (0.01), plus a margin of 2 ulps for floating-point
-  noise; the basis is printed with the difference. A question that names no decimals gets a tolerance
-  of floating-point noise only, and one that names several without saying which applies decides only
-  where the coarsest and the finest agree.
-- **Validity: `STRUCTURAL`.** Types and keys hold. No domain rule vouches for the world: this task
-  declares none (see `constraints.yaml` in [Data analysis](../data.md)), so a reader decides whether
-  a missing amount in a north order is plausible. Here it is allowed by the original file.
-- **Scope.** A frozen finding is about this program on this world, "not a statement about the agent".
-  Attribution stays `UNDETERMINED`: the program, the reference or the question could be what is
-  wrong.
+The [comparison rule](../data.md#comparison) allows a difference of 0.01 plus a small floating-point margin, so rounding can’t explain this gap. The report says `STRUCTURAL` because the example supplies no business rules. Check whether a north order can actually have a missing amount before deciding to keep the case. In `report.json`, the `attribution_status` field is `UNDETERMINED`: the audit doesn’t decide whether the program or the question is at fault.
 
-## 4. Replay and export
+<span id="4-replay-and-export"></span>
+
+## Step 4. Replay and export
+
+Use the saved report to check that you can reproduce both answers on the same rows.
 
 ```console
 isitright data replay artifacts/quick-start-data/report.json --trust-code
@@ -109,6 +87,8 @@ Reproduced both answers and the disagreement.
   every expected outcome reproduced
 ```
 
+Once you’ve decided which calculation you want, export the finding for a regression test.
+
 ```console
 isitright data export artifacts/quick-start-data/report.json --output artifacts/quick-start-data/export
 ```
@@ -117,40 +97,20 @@ isitright data export artifacts/quick-start-data/report.json --output artifacts/
 Exported 1 eval case(s) to artifacts/quick-start-data/export
 ```
 
-The export directory holds `cases.jsonl` and, per case, the dataset, the question, the reference
-program and the expected answer: a regression case for the next version of your agent.
+The export directory holds `cases.jsonl` and, per case, the dataset, the question, the reference program and the expected answer: a regression case for the next version of your agent.
 
-## 5. The program that holds up
+<span id="5-the-program-that-holds-up"></span>
 
-The second program, `.mean()`, ended `NOT_FOUND_WITHIN_BUDGET`: no disagreement in 96 of the 100
-worlds tried (the report lists the executed worlds). **That does not mean it is correct.** It means
-this search, with this budget, this seed and these generators, did not find a valid world where it
-differs from the reference. A bigger budget, a different seed or a rule you declare may find one.
-isitright never reports "not found" as "equivalent".
+## Step 5. Check the second program
 
-## 6. The live mode (described, not run here)
+In the **Worlds executed** column, `orders:run-2` has 96. The audit tried 100 changes and found no disagreement in the 96 it executed (`NOT_FOUND_WITHIN_BUDGET`). A different dataset or a larger search could still expose a problem.
 
-The frozen audit replays code an agent already wrote. `isitright data audit` confirms the findings
-with the agent itself, which may write different code when it sees different data. That needs an
-agent and a model, so it costs money and is not part of this page. The shape of the command, with
-the caps you must set:
+<span id="6-the-live-mode-described-not-run-here"></span>
 
-```text
-isitright data audit TASK_DIR --agent module:Factory --pass-env OPENAI_API_KEY \
-  --env-file path/to/keys.env --programs programs.jsonl --output out/live --trust-code \
-  --max-runs 40 --max-money 0.3 --max-seconds 2400
-```
+<span id="7-your-own-task"></span>
 
-`--env-file` reads only the variables named by `--pass-env`; keep the file out of any synced folder
-and set a spending limit with your provider. See [Data analysis](../data.md) for the details and the
-measured costs of the 0.6 runs.
+## Try your own task
 
-## 7. Your own task
+To test a calculation you already have, [prepare the question, files and reference](../data.md#a-task) and [record your program](../data/run.md#a-recorded-program). Repeat Step 2 with those paths and a fresh output directory.
 
-Make a directory with `task.yaml` (an id, the question, the data files), `gold.py` (sets `result` to
-a mapping from answer names to values, as the example does) and the data. Record the programs your
-agent executed as JSONL in the format shown in [Data analysis](../data.md#a-recorded-program), then
-run step 2. To tell isitright what is plausible, add `constraints.yaml`: a finding then reaches the
-`DOMAIN_VALIDATED` tier only if the world obeys your rules and they
-[cover what it changed](../concepts/validity-and-fidelity.md#what-covers-a-change). Without rules every
-finding is `STRUCTURAL` and you read the minimized table yourself, as above.
+To see whether your agent notices the missing amount and changes its code, [run a live audit](../data/run.md#test-the-agent-on-the-changed-files). This calls the agent again, so set a budget before using a paid model.

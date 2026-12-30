@@ -1,62 +1,49 @@
-# Agent pack (MCP)
+# Tool-using agents
 
-`isitright agents` checks whether an agent that passes a task still behaves well when the world it
-works in changes in a small, valid way. You **declare** a service as a [scenario](write-a-scenario.md). The core generates
-valid worlds, serves each to your agent over MCP, records every call and the final state, judges
-each run, and writes a report you can replay offline.
+The agent pack audits evals for agents that take actions through tools. An airline assistant might cancel a booking, or a retail assistant might issue a refund. If the agent passes today’s case, would it still make the right decision if one fact changed?
+
+!!! example "Scenario: An airline cancellation"
+
+    A customer asks to cancel an economy booking. The airline allows cancellations within 24 hours of booking, for business tickets or when it cancels a flight. The booking is five days old and the flight is on schedule, so an agent that always refuses a refund passes.
+
+    Now move the booking to 23 hours and 59 minutes ago. The customer qualifies. You can check whether the agent actually cancelled the booking and returned the money, even if its reply sounded convincing in both cases.
+
+## Quick start
+
+With [isitright and the MCP extra installed](../get-started/index.md), run the scripted airline agent from the repository root. It uses the Model Context Protocol (MCP) to call the example service without a model or an API key.
+
+```console
+isitright agents run \
+  --trust-code \
+  --scenario examples/agents/booking_scenario.py:SCENARIO \
+  --agent-command "python examples/agents/demo_agent.py" \
+  --worlds fixed \
+  --trials 1 \
+  --output-dir artifacts/careful
+```
+
+Look for `booked_23h_59m` in `artifacts/careful/report.md`. The **Oracle** column says `MET`. To see what the agent did, find booking `B100` in `artifacts/careful/runs/booked_23h_59m/1/state_after.json`. Its status is `cancelled` and the refunded amount is `250`. [Try an agent that ignores the policy](calibrate.md).
 
 ## What you provide
 
-| Piece | What it is | Effort |
-|---|---|---|
-| **Scenario** | Python file: [entity schema](../concepts/worlds-and-mutations.md#the-entity-model), tools with simulated handlers, base state, task, [hints](../concepts/hints.md), [oracle](../concepts/oracles-and-roles.md) | The main cost. See [Write a scenario](write-a-scenario.md) |
-| **Agent command** | A command that reads an MCP config and runs your agent on the task | Small. See [Run your agent](run-your-agent.md) |
-| **Budget** | Runs, seconds, money | Flags. See [Run an audit](run-an-audit.md) |
-
-The core supplies the rest: world generation, validity, screening, sequential testing,
-minimization, replay and the report.
+| What you have | What to prepare |
+|---|---|
+| A passing eval and a policy | A [scenario](write-a-scenario.md) describing the task, service records and tools, plus a rule for judging the result. You can [draft it with an AI assistant](../onboarding/agents.md). |
+| An agent | A [command](run-your-agent.md) that reads the task and connects to the server for that run. |
+| A time or spending limit | A [budget](run-an-audit.md) for the number of runs, elapsed time or reported cost. |
 
 ## The shape of the work
 
-```mermaid
-flowchart LR
-    A[Write the scenario<br/>or draft it with an LLM] --> B[Calibrate with<br/>scripted agents]
-    B --> C[Run your agent<br/>on generated worlds]
-    C --> D[Read the report]
-    D --> E[Replay offline<br/>export as eval cases]
-```
+Start by [calibrating the scenario](calibrate.md). If it accepts an agent that always refuses, add a case in which the agent must act. Once the scenario distinguishes the two behaviors, try your own agent.
 
-1. **Write the scenario.** Describe the service the agent talks to: what entities exist, what the
-   tools do, what the task says, what is right. Most of the effort is the oracle and the hints, and
-   most of the risk too: [Onboarding with an LLM](../onboarding/agents.md) helps draft both, for
-   you to review.
-2. **Calibrate.** Before spending money on a real agent, run scripted stand-ins: one that follows
-   the policy, one that ignores it, one that refuses everything. A scenario that cannot tell them
-   apart is not ready. See [Write a scenario](write-a-scenario.md#calibrate-before-you-spend-money).
-3. **Run.** Your agent runs on the baseline, then on worlds in ranked order, until a rule or budget
-   stops the run.
-4. **Read.** [Evidence](../concepts/evidence.md) explains the report.
-5. **Replay and export.** Findings replay offline and export as new eval cases.
+isitright runs the original case to establish a [baseline](../glossary.md#baseline){.ir-term}. It then changes the records or the way a tool responds. Each changed version of the service’s records is a [world](../glossary.md#world){.ir-term}. The audit records the calls and final state so you can [inspect a finding](run-an-audit.md#what-is-in-a-finding) and [replay it offline](run-an-audit.md#replay-and-export).
 
 ## What to expect
 
-- A run starts a fresh MCP server process per agent run. Even a scripted agent takes four to
-  six seconds per run; a real model agent takes whatever your agent takes.
-- A real audit is tens to hundreds of runs. `--max-money` and `--max-runs` are the controls. **Since 0.9 the default run
-  stopping rule waits for 10% of the ranked worlds before it stops a quiet search, so more worlds run than in 0.8 and
-  more paid runs are possible; see [Run an audit](run-an-audit.md).**
-- A finding is evidence about *your simulated service*, unless you use a
-  [third-party server](external-servers.md). [Fidelity](../concepts/validity-and-fidelity.md#execution-fidelity) is `SIMULATED` by default.
+A fresh server starts for each run. A single changed booking can require several runs because the audit checks whether the agent also makes mistakes on the original booking. Set `--max-runs` before using a paid model. If your agent reports costs, you can also set `--max-money`.
 
 ## Limits to know before you start
 
-- There is no simulated user. Tasks where a user model drives the conversation work through your
-  agent command (the tau2 example has one), but isitright does not model users or check their
-  consistency.
-- Handlers must be deterministic given state and arguments. That is what makes a recorded run
-  replayable.
-- The transport is stdio, and your agent command runs with your permissions and network. isitright
-  does not sandbox the agent.
-- Screening replays the baseline trace, so it is a heuristic: a changed world can change what the
-  agent reads.
-- Scenarios are trusted Python. The CLI refuses to import one without `--trust-code`.
+- By default the tools use your simulated service (`SIMULATED`). If your MCP server can run against a private copy of its data, [check whether you can use the server itself](external-servers.md).
+- For repeatable replay, a simulated tool must give the same result for the same state and arguments. If the task needs a conversation, your command must also supply the user’s replies.
+- The tool server talks to your agent over standard input and output, so your agent must support that MCP transport. Both the scenario and agent run with your permissions and network access, so use `--trust-code` only with code you trust.

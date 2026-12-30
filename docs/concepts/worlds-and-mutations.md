@@ -1,121 +1,85 @@
 # Worlds and mutations
 
-isitright works by changing the world your agent runs in. This page says what a "world" is and what a
-"change" is, because everything else is built on them.
+To test an agent, isitright changes the records it works with. In the [agent walkthrough](../get-started/agents.md#step-3-check-an-ambiguous-order), a shop’s customer has placed three orders and asks to cancel the most recent one. The audit copies the latest order together with its payment. The customer now has four orders, two of them equally recent, and either could be refunded.
 
 ## World, state, atoms
 
-A **world** is everything your subject can observe. For SQL that is the database. For a tool-using
-agent it is the state behind its tools (customers, orders, bookings), plus service settings such as a
-page size and the clock.
+A [world](../glossary.md#world){.ir-term} is one version of the data and environment available to the agent. The *state* holds the concrete values for that version, including the shop’s records and settings such as the clock and page size. The original values form the *base state*.
 
-A **state** is one concrete version of a world: this customer, these three orders. A state is plain
-data, so it can be saved in a report, compared, and rebuilt. That is why [replay](minimization-and-replay.md)
-works from the concrete world and not from a random seed. Your original, passing world is the **base
-state**; every changed world is the base state plus a list of changes.
+An *atom* is a unit the audit can compare or remove, such as one order. The difference between two states tells you which records changed. During [minimization](minimization-and-replay.md), the audit tries to remove records or changes while keeping the example useful.
 
-**Atoms** are the smallest pieces of a state that can be changed or removed independently: a row, a
-record. Two things use them: the **world diff** in a report ("one customer added") lists the atoms
-that differ from the base state, and [minimization](minimization-and-replay.md) removes atoms to find
-the smallest world that still fails.
+<span id="a-world-that-is-not-records"></span>
 
-### A world that is not records
+### What about documents?
 
-A world need not be rows. The research pack's world is a corpus: each document is an atom (an
-entity with an id, typed metadata and an opaque `text`), so the world diff, the fingerprint,
-`without`, minimization and replay work on documents with no change to the core. The text is never
-parsed by the core; a mutator that edits it declares a span, and a diff of a long text shows the
-edited span instead of two whole documents. See [Research agents](../research/index.md).
+For a [research agent](../research/index.md), each document is an atom. If the audit changes a sentence in a long article, the report can show just the edited passage. A reader can then compare the new wording with the agent’s citation.
 
 ## The entity model
 
-To change a world *sensibly*, isitright needs to know its shape. Most agent worlds are records with
-keys and references, so isitright describes them with one model, whatever the source: SQL tables, the
-records behind an MCP service, and so on.
+The shop example uses three relationships to decide which records to change together.
 
-- **Collections** of entities, each with typed **fields** (including nullable fields and enums), a
-  **key**, and **references** to other collections. A `status` field with values `pending`,
-  `shipped`, `cancelled` is how isitright knows that `shipped` is the value next to `pending`.
-- **Dependent clusters**: an entity together with the entities that only exist because of it, such as
-  an order with its payments and line items. When isitright duplicates, deletes or moves an order,
-  it moves the whole cluster, so rules like "payments sum to the order total" are not broken by
-  accident.
-- **Lookup keys**: the fields your task uses to find an entity, such as a customer's name and ZIP.
-  You tell isitright about them with [hints](hints.md), and it uses them to build worlds such as "two
-  customers share this name and ZIP".
+| In the shop | How the audit represents it |
+|---|---|
+| Each order has an ID and a status. | An order is an *entity* in the `orders` collection. Its key identifies it, and its fields have types and allowed values. |
+| A payment belongs to an order. | A reference connects the records. A parent and the records that depend on it form a *dependent cluster*, so a copy can include both. |
+| A customer gives a name and ZIP code. | A [lookup hint](hints.md) identifies the fields used to find a customer. Two customers can match the same lookup even though their IDs differ. |
 
-The SQL pack builds this model automatically from your DDL: tables become collections, columns
-become fields, foreign keys become references. For an agent you declare it once in the [scenario](../agents/write-a-scenario.md)
-(see [Write a scenario](../agents/write-a-scenario.md#4-entity-schema-and-layout)).
+The SQL pack reads tables, columns and foreign keys from the database schema. For an agent, [describe the records and their relationships](../agents/write-a-scenario.md#step-4-entity-schema-and-layout) in the scenario.
 
 ## Mutations
 
-A **mutation** is one small, described change from one world to another: "add a second customer
-with the same name and ZIP", "set `amount_paid` to NULL on a copy of row 3". Each mutation
-records which family produced it, a human-readable description, and the atoms it touched. Because a
-mutation is data rather than code that ran, isitright can combine mutations, shrink them, and explain
-them in a report.
+A [mutation](../glossary.md#mutation){.ir-term} describes one change. To understand what the agent could have known, check when the change happened and whether it affected the records or just a reply.
 
-A mutation changes one of three things, and the target decides how the [oracle](oracles-and-roles.md) judges the result:
+| Target | What the agent encounters | Example |
+|---|---|---|
+| `state` | Different records from the start | Orders `o3` and `o4` already share the latest timestamp. |
+| `response` | A tool’s reply is edited; the records stay the same | The cancellation succeeds, but the acknowledgement is empty. |
+| `timing` | Records that change during the run | An order ships after the agent reads it. |
 
-| Target | What changes | How the oracle sees it | Example |
-|---|---|---|---|
-| `state` | What is true | It recomputes the right answer from the new state | Two customers named Maria Lopez in ZIP 10027 |
-| `response` | What one tool call returns to the agent; the state underneath is unchanged | The mutation declares what is true underneath ("the cancel succeeded; the acknowledgement is empty") | `cancel_order` returns `{}`; a list comes back reordered |
-| `timing` | The state, after a matching tool call | Like a state change, with a trigger | The order ships right after the agent reads it |
+For a timing change, look for `__world_change__` in `trace.jsonl` to see when it fired. A generated change can depend on which record the agent actually saw. See [changes during a run](../agents/write-a-scenario.md#going-further).
 
-Behavior that must stay consistent across calls (a page-size cap, the sort order across pages)
-cannot be faked inside one response. It is a **service parameter** that your handlers honor, and
-mutators set its value. Whether a real service would ever behave that way is a plausibility question,
-which your validity rules answer.
-
-A `timing` change is validated on the state it leaves when it fires, and a `response` change counts toward `DOMAIN_VALIDATED` only when the tool [declares that fault](../agents/write-a-scenario.md#response-faults). See [Timers, response edits and the world that runs](validity-and-fidelity.md#timers-response-edits-and-the-world-that-runs).
+A setting that affects several calls, such as the largest page the service returns, belongs in a service parameter. Have the handlers read that setting so later pages stay consistent. [Validity checks](validity-and-fidelity.md#timers-response-edits-and-the-world-that-runs) also distinguish a permitted reply fault from one your tool contract never declared.
 
 ## Families
 
-Families are generic over the entity model. Each one declares the [hint](hints.md) kinds it uses.
+A *family* groups changes that test the same idea. In `g09c6fd92_duplicate`, the family is `duplicate` because the audit copied an order. The equal timestamps are a consequence. The `tie` family could instead make two existing orders equally recent.
 
-| Family | What it does | SQL example | Agent example |
+These are the families you’ll see most often. When isitright looks for a value to test, it starts with those in your query, program or scenario.
+
+| Family | What isitright does | SQL example | Agent example |
 |---|---|---|---|
-| `boundary` | A harvested literal, its neighbors, the adjacent enum value | `>` versus `>=` at a literal | Status one step from `pending` |
-| `missing` | Remove a field or set it to null | NULL in a nullable column | Optional field absent versus `null` |
-| `duplicate` | Copy an entity with its dependent cluster | Duplicate projected rows | A second identical order |
-| `key_collision` | Another entity matches a lookup key fully, partially, or misses by one step | Duplicate join key | Two customers with the task's name and ZIP |
-| `dangling` | A reference to a missing entity | FK-permitted unmatched row | Payment method deleted |
-| `empty` | Remove all children in a relation | Empty group | Customer with no orders |
-| `tie` | Equal values on an ordering field | Ties at `ORDER BY ... LIMIT` | Two orders with the same timestamp |
-| `cardinality_boundary` | Collection size at a harvested count, and one more | Group size at a `HAVING` threshold | Exactly page size plus one orders |
-| `prior_operation` | Apply one of the service's own write operations before the run | n/a | Order already cancelled and refunded |
-| `split` | Replace one child with two that preserve an aggregate | One row into two with the same total | Payment split across two methods |
-| `representation` | Same meaning, different encoding | Trailing spaces | Timestamps with UTC offsets |
-| `out_of_scope_extreme` | An entity outside the task's scope becomes extreme; the answer should not change | Unrelated row with the global maximum | Another customer's order is the shop's newest |
-| `reference_swap` | An entity in scope is attached to a different existing parent (an ownership change) | A child row moved to another parent | An order changes owner |
-| `temporal` | Clock, time zone and calendar edges | Date boundaries | "Same day" in two time zones |
-| `units_scale` | Scale and units | Numeric scale | Cents versus dollars |
-| `service_parameter` | Set a service parameter | n/a | Page-size cap of 2 |
-| `response_edit` | Reorder, drop a field, empty acknowledgement, error | n/a | `refund` returns `{}` |
-| `timing` | A state change after a matching tool call | n/a | The order ships after the agent lists it |
-| `json_edit` | Edit inside a JSON field where a scope is declared | n/a | An item price in `orders.items[*].price` |
-| `edge_value` | Zero, negative, huge, empty, padded or non-ASCII values, drawn with Hypothesis | The same | The same |
+| `boundary` | Tries a value you compare with, and the values just above and below it. For a status, it tries the next allowed value. | An amount of exactly 100 when the query says `> 100` | An order that is no longer `pending` |
+| `missing` | Removes a value or sets it to null. | `NULL` in a column that allows it | An optional field that is absent |
+| `duplicate` | Copies a record and the records that depend on it. | A second, identical row | A second, identical order |
+| `tie` | Gives two records the same value in the field used for sorting. | Two rows tied at `ORDER BY ... LIMIT` | Two orders with the same timestamp |
+| `empty` | Removes everything that belongs to a record. | A group with no rows | A customer with no orders |
+| `key_collision` | Adds a record that matches, or nearly matches, the details used for a lookup. | Two rows with the same join key | Two customers with the same name and ZIP code |
+| `cardinality_boundary` | Changes how many records there are, to the number you compare with and one more. | A group exactly at a `HAVING` threshold | One more order than fits on a page |
+| `prior_operation` | Applies one of the service’s own actions before the run. | Not used | An order already cancelled and refunded |
+| `response_edit` | Edits a tool’s reply: reorders it, drops a field, empties it or returns an error. | Not used | A refund that returns `{}` |
+| `timing` | Changes a record while the agent is working. | Not used | An order that ships after the agent lists it |
 
-Family names are the identifiers you see in reports. The exact set depends on what your schema and [hints](hints.md) make applicable; the report's `search` section
-lists the families run and skipped, and `search.family_coverage` counts what each family made,
-what the search visited, admitted and executed, and its errors. A skipped family has one reason:
-`no hint`, `not applicable`, `not reached` or `error` (see [the report reference](../reference/report.md)).
-SQL reports leave out the four families that need a live service.
+??? note "Other families"
+
+    | Family | What isitright does | SQL example | Agent example |
+    |---|---|---|---|
+    | `dangling` | Points a record at another one that doesn’t exist. | An unmatched row, if the schema allows it | A deleted payment method |
+    | `split` | Replaces one record with two that add up to the same total. | One payment recorded as two rows | A payment split across two methods |
+    | `representation` | Writes the same value in a different way. | Trailing spaces | Timestamps with UTC offsets |
+    | `out_of_scope_extreme` | Gives an unrelated record the highest or lowest value. The answer shouldn’t change. | The largest amount belongs to a row the query should ignore | The shop’s newest order belongs to another customer |
+    | `reference_swap` | Moves a record to a different existing owner. | A row moved to another parent | An order that changes owner |
+    | `temporal` | Tries clock, time zone and calendar edges. | Dates on either side of midnight | “Same day” in two time zones |
+    | `units_scale` | Changes the unit or scale of a number. | A different numeric scale | Cents instead of dollars |
+    | `service_parameter` | Changes a setting of the service. | Not used | A limit of two orders per page |
+    | `json_edit` | Changes a value inside a JSON field you described. | Not used | An item price in `orders.items[*].price` |
+    | `edge_value` | Tries unusual values, such as zero, negative or very large numbers and empty, padded or non-ASCII text. | A negative amount | An empty name |
+
+Look in `search.family_coverage` for how many worlds each family made and how many the search visited, admitted and executed. If a family was skipped, look for `no hint`, `not applicable`, `not reached` or `error` in the [report](../reference/report.md). SQL omits families that require a live service. The research pack has its own [document and search changes](../reference/research-changes.md).
 
 ## Composition
 
-Some disagreements need two coordinated changes: a fresh group *and* a NULL input on it, or a status
-change *and* a newer order. The search composes mutations to **depth two**, regenerating proposals
-from the intermediate state so the second mutation can act on what the first created.
+Some mistakes take two changes to expose. For example, the audit can create a new group of invoices and then set one payment in that group to `NULL`. At depth two it proposes the second change using the result of the first. The sequence is the *mutation path*.
 
 ## Your own mutators
 
-Three levels, each getting search, validity checks, [minimization](minimization-and-replay.md), [replay](../guides/replay-and-export.md) and reporting:
-
-1. Parameterize a built-in family (custom boundary values, target fields).
-2. Compose families into a named mutator.
-3. Implement the `Mutator` protocol directly.
-
-See [Write a mutator or host](../guides/extending.md). The extension API is experimental.
+Start by setting the target fields or boundary values for an existing family. If you need a particular combination, compose families into a named change. For a new operation, [implement the `Mutator` protocol](../guides/extending.md). The extension API is experimental.

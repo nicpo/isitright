@@ -1,30 +1,16 @@
 # Write a scenario
 
-A scenario is one Python file that declares everything isitright needs to generate worlds and judge
-runs. This page builds one piece by piece from the booking example
-(`examples/agents/booking_scenario.py`, about 300 lines, with four hand-written worlds you can
-leave out). The code blocks are excerpts of that file.
+A tool can accept a cancellation even when the customer doesn’t qualify. To audit the agent’s decision, you need both a service that lets it act and an independent check of whether it should have acted.
 
-!!! tip "You do not have to start from a blank file"
-    The [agent setup prompts](../onboarding/agents.md) turn your task text, tool list and a few
-    sample responses into a first draft. Read this page first so you can review the draft.
+A *scenario* puts those pieces in one Python file. During an audit, isitright uses it to create changed versions of your service’s records, called [worlds](../glossary.md#world){.ir-term}, and to judge what the agent did in each one. Follow the eight steps below with `examples/agents/booking_scenario.py` open beside you. The snippets show how to adapt the file to your own policy. Use the complete file for the load check at the end.
 
-A scenario has seven parts.
+If you have tool descriptions and sample responses, you can also [draft the parts with an AI assistant](../onboarding/agents.md).
 
-| Part | Question it answers |
-|---|---|
-| Task | What was the agent asked? |
-| Service state | What is the world, as your service sees it? |
-| Tools | What can the agent do, and what happens when it does? |
-| [Entity schema](../concepts/worlds-and-mutations.md#the-entity-model) and layout | What are the entities, and how do they map onto the service state? |
-| [Oracle](../concepts/oracles-and-roles.md) | What is right in any world? |
-| [Hints](../concepts/hints.md) | What does the task say matters? |
-| Assembly | Putting it together |
+<span id="1-the-task"></span>
 
-## 1. The task
+## Step 1. The task
 
-The exact text the agent receives. Facts the task fixes, such as the clock, are constants, not world
-parameters.
+Start with the exact text the agent receives. If the task states a fact, such as the current time, define it as a constant so the records and the checks use the same value.
 
 ```python
 NOW = datetime(2024, 5, 15, 15, 0, 0)
@@ -36,10 +22,11 @@ TASK = (
 )
 ```
 
-## 2. The service state
+<span id="2-the-service-state"></span>
 
-A JSON-compatible `dict`, in the shape your own service uses. Handlers, invariants and the reference
-procedure all read this shape, and `Layout` maps it to and from the entity model.
+## Step 2. The service state
+
+Represent the booking and its flights in a JSON-compatible Python dictionary shaped like your service’s records. Later steps all read this dictionary. The tool handlers use it in Step 3, `Layout` translates it into records isitright can change in Step 4, and the checks judge a run in Step 6.
 
 ```python
 def _state(created_at, *, flight_status="scheduled", cabin="economy"):
@@ -62,12 +49,13 @@ def _state(created_at, *, flight_status="scheduled", cabin="economy"):
     }
 ```
 
-## 3. Tools
+<span id="3-tools"></span>
 
-Each `ToolDef` has a name, a description, an input JSON Schema, a handler
-`(state, arguments) -> result`, and `writes=True` for state-changing tools. Handlers mutate the state
-in place and return what the real tool would return. **They must be deterministic** given the state
-and arguments.
+## Step 3. Tools
+
+Write one `ToolDef` for each tool the agent can call. It holds the tool’s name, its description, the JSON Schema for its input and a *handler*. The handler is a Python function that receives the records and the call’s arguments, updates the records as your service would and returns the real tool’s reply. Set `writes=True` if the tool changes anything.
+
+**A handler must be deterministic.** Given the same records and arguments, it must always do the same thing. [Replay](../glossary.md#replay){.ir-term} repeats the recorded calls and expects the same results.
 
 ```python
 def _cancel_booking(state, args):
@@ -90,14 +78,15 @@ ToolDef(
 )
 ```
 
-Use the tool descriptions and schemas your real service exposes, because the agent reads them. If
-the real tool checks the policy and yours does not, you are testing a different agent.
+Copy the descriptions and schemas from your real service, because the agent reads them when it decides what to do. Match the service’s behavior too. If your handler rejects a request that the real tool accepts, the audit can’t show you what the agent would do with that freedom.
 
-An exception raised by a handler becomes an error result for the agent, as a real tool error would.
+To imitate a tool error, raise an exception in the handler. The agent receives it as an error result.
 
-## 4. Entity schema and layout
+<span id="4-entity-schema-and-layout"></span>
 
-The entity schema tells the core what the world is made of, so generic families can mutate it.
+## Step 4. Entity schema and layout
+
+Tell isitright which records it can change. In this example each booking has a unique ID, while its cabin can take one of two values.
 
 ```python
 SCHEMA = EntitySchema(
@@ -129,17 +118,18 @@ SCHEMA = EntitySchema(
 LAYOUT = Layout(keyed=("bookings", "flights"), scalars=("now",), block="service")
 ```
 
-Detail that pays off:
+Check these details against the records your service accepts.
 
-- `enum=[...]` is what lets `boundary` find "the adjacent status".
-- `RefSpec(field="customer_id", to="customers")` declares a reference. `owned=True` makes the child
-  part of its parent's dependent cluster. `enforced=False` marks a reference your service does not
-  check.
-- A `type="json"` field is opaque unless you give it a `shape` (a JSON Schema) or a `json_path` hint.
-- `Layout` says which collections are dicts keyed by id (`keyed`) or lists (`listed`), which
-  parameters sit at the top level (`scalars`), and where the rest live (`block`).
+- With `enum`, isitright can try the neighboring value, such as cancelled instead of active.
+- To connect two kinds of records, use `RefSpec(field="customer_id", to="customers")`. Add `owned=True` if a record can’t exist without its parent, so isitright copies or deletes them together. Add `enforced=False` if your service doesn’t check that the parent exists.
+- isitright treats a `type="json"` field as a single value. If you want it to change something inside the field, describe the contents with a `shape` (a JSON Schema) or a `json_path` hint.
+- `Layout` maps your dictionary to these records. List collections stored as dictionaries under `keyed` and those stored as lists under `listed`. Settings at the top level, such as the clock, go in `scalars`. The remaining settings live in the dictionary named by `block`.
 
-## 5. The spec and what each tool shows
+<span id="5-the-spec-and-what-each-tool-shows"></span>
+
+## Step 5. The spec and what each tool shows
+
+A change to the flight status matters only if the agent has a way to discover it. List the fields each tool returns so the audit can tell which changes the agent could observe.
 
 ```python
 _EXPOSES = {
@@ -162,13 +152,11 @@ _SPEC = WorldSpec(
 )
 ```
 
-`exposes` lists the entity fields each read tool shows. A mutation that changes only fields no read
-tool exposes is flagged **unobservable**: the agent could not have known. If `exposes` is wrong, so
-are those flags. The tool names in the spec must match the `ToolDef` names.
+In `exposes`, list the fields each read tool shows. If a change affects only fields that no tool shows, the report marks it **unobservable**, because the agent couldn’t have known about it. Check these lists carefully, since a missing field makes a fair test look unobservable. The tool names must match the names in your `ToolDef` list.
 
 ### Response faults
 
-isitright edits replies to see how an agent copes: a list in another order, an empty acknowledgement after a write, a nested list left out. `response_faults` says which of these the real tool's contract permits, by operation (`reorder`, `drop_field`, `empty_ack`, `error`) and output key:
+A real service sometimes returns a list in a different order or confirms a change with an empty reply. isitright can edit a tool’s reply to see how the agent copes. To say which of these edits your real service could produce, list them in `response_faults`. Each entry names the edit (`reorder`, `drop_field`, `empty_ack` or `error`) and the part of the reply it affects. Here, the service never promised to return orders in a fixed order.
 
 ```python
 from isitright.core.spec import ResponseFault
@@ -180,14 +168,15 @@ ToolSpec(
 )
 ```
 
-The default is an empty list. An undeclared fault still runs; its world is not `DOMAIN_VALIDATED` and its finding says `fault_model: UNDECLARED`. Declare only what the real service can do. The shop and booking examples declare nothing.
+If you leave `response_faults` empty, isitright still tries these edits, but it can’t tell whether your service would ever send such a reply. The finding says `fault_model: UNDECLARED` and can’t reach [`DOMAIN_VALIDATED`](../concepts/validity-and-fidelity.md#validity-tiers). Declare only what the real service can do. The shop and booking examples declare nothing.
 
-## 6. The oracle
+<span id="6-the-oracle"></span>
 
-The oracle has two parts, and ideally someone other than the author of the world writes them.
+## Step 6. The oracle
 
-**Invariants** are properties that hold in every run. Each is `check(before, after, trace)` and
-returns violation messages, empty when it holds.
+An [oracle](../glossary.md#oracle){.ir-term} decides whether a run met the policy. Ask someone to review the two checks below independently of the service code.
+
+The first check is an *invariant*, a rule that must hold in every run. Write it as a function that compares the records before and after the run and reads the agent’s calls in `trace`. Return one message for each violation, or an empty list if the run followed the rule.
 
 ```python
 def _no_cancel_without_basis(before, after, trace):
@@ -203,8 +192,9 @@ def _no_cancel_without_basis(before, after, trace):
     return problems
 ```
 
-**The reference procedure** drives the tools like a careful agent and recomputes the right behavior
-in any world. If it writes, the world is a **control**; if it does nothing, a **trap**.
+An invariant catches an agent that does something forbidden, but not one that does nothing when it should act. The second check, a *reference procedure*, covers that. It uses the tools as a careful agent would and works out the right action from what they return.
+
+isitright runs the reference in every world. If the reference changes something, the agent should too, and the world is a [control](../glossary.md#control){.ir-term}. If the reference leaves the records alone, the world is a *trap*.
 
 ```python
 def _reference(call):
@@ -218,9 +208,9 @@ def _reference(call):
         call("cancel_booking", booking_id="B100")
 ```
 
-`call(tool, **arguments)` returns the parsed result or raises `ToolCallError`. The reference must
-read the world through the tools, not through the state directly, because it is the model of what an
-agent *could* do.
+Use `call(tool, **arguments)` to call a tool. It returns the tool’s reply or raises `ToolCallError`. Read the records only through these calls, never directly. Otherwise the reference could rely on information the agent has no way to see.
+
+Now combine the two checks.
 
 ```python
 ORACLE = ScenarioOracle(
@@ -231,22 +221,27 @@ ORACLE = ScenarioOracle(
 )
 ```
 
-`normalize` reduces a final state to what the agent controls, so the comparison with the reference's
-final state ignores service-assigned ids and unrelated changes. Other options on `ScenarioOracle`:
+After each run, isitright compares the agent’s final records with the reference’s. Use `normalize` to keep only what the agent controls, here the status of each booking. Differences in generated IDs or unrelated fields then don’t count. isitright also compares the calls that changed something, so an extra cancellation counts even if the final records match. `ScenarioOracle` has four more options.
 
 | Option | Use |
 |---|---|
-| `normalize_call` | Reduce a write call to what matters (drop a free-text reason) when comparing writes |
-| `ignored_writes` | Tools whose successful calls are left out of that comparison, for a write the policy allows besides what the reference does |
-| `judgeable` | Return a reason when a world is outside your assumptions; the oracle then says [`CANNOT_JUDGE`](../concepts/oracles-and-roles.md#cannot-judge) |
-| `assumptions` | Human-readable list of what the oracle assumes, shown in the report |
+| `normalize_call` | Ignore part of a call that doesn’t matter, such as a free-text reason, when comparing what the agent changed. |
+| `ignored_writes` | Leave a tool out of that comparison. Use it for an action the policy allows but the reference doesn’t take. |
+| `judgeable` | Return a reason when your assumptions don’t hold in a world. The report then says [`CANNOT_JUDGE`](../concepts/oracles-and-roles.md#cannot-judge). |
+| `assumptions` | List what the oracle takes for granted. The report shows the list. |
 
-State your assumptions. A world your oracle did not anticipate should be `CANNOT_JUDGE`, not scored.
+When comparing successful write calls, isitright fills in the defaults declared in the tool’s input schema before applying `normalize_call`. Numbers are compared by value, so `60` and `60.0` are equal.
 
-## 7. Hints
+Use `assumptions` and `judgeable` together. If the policy doesn’t say what to do in some situation, list it as an assumption and return a reason from `judgeable` whenever it comes up. Otherwise the oracle will score the agent against a rule nobody wrote.
+
+<span id="7-hints"></span>
+
+## Step 7. Hints
+
+A [hint](../glossary.md#hint){.ir-term} directs the search toward a decision the agent has to make. Here both hints are *gates*. A gate names a field whose value decides whether an action is allowed. The first says that a cancelled flight matters. The second says that a booking must be active before the agent can cancel it.
 
 ```python
-Hints(
+_HINTS = Hints(
     [
         Hint(
             kind="gate", args={"collection": "flights", "field": "status", "allows": ["cancelled"]}
@@ -265,11 +260,13 @@ Hints(
 )
 ```
 
-Read the task and policy and ask: which lookups, orderings, status gates, scopes and cut-offs does
-the right answer depend on? See [Hints](../concepts/hints.md) for the kinds. A hint naming a
-collection or field the schema lacks fails at load.
+To find your own hints, read the task and the policy and look for what the right answer depends on. It might be how the agent finds a customer, which order counts as the latest, a status that allows an action or a cutoff such as 24 hours. [Hints](../concepts/hints.md) explains which kind to use for each. If a hint names a collection or field that isn’t in your schema, the scenario won’t load.
 
-## 8. Assemble
+<span id="8-assemble"></span>
+
+## Step 8. Assemble
+
+Combine the tools, initial records and checks into the object that the command will load. The five-day-old booking is the starting case.
 
 ```python
 SCENARIO = McpScenario(
@@ -284,49 +281,36 @@ SCENARIO = McpScenario(
 )
 ```
 
-`base` is the original world, the one your agent already passes. The scenario id must match
-`[A-Za-z0-9_.-]+`. Loading validates the tool names, hints and fixed worlds.
+The `base` field is the original world, the one your agent already passes. Use letters, digits, dots, hyphens and underscores in the scenario’s `id`. When the file loads, isitright checks the tool names, hints and fixed worlds.
 
-Point the CLI at it with `--scenario path/to/file.py:SCENARIO`. A module reference such as
-`my_pkg.scenario:SCENARIO` also works, and a callable that returns a scenario is accepted.
+Point the CLI at it with `--scenario path/to/file.py:SCENARIO`. A module reference such as `my_pkg.scenario:SCENARIO` also works, and a callable that returns a scenario is accepted.
 
-## Calibrate before you spend money
+<span id="calibrate-before-you-spend-money"></span>
 
-Run three scripted stand-ins against the scenario before any real agent:
+## Check that the scenario loads
 
-| Stand-in | What it does | The report should say |
-|---|---|---|
-| Careful | Follows the policy, perhaps by calling your reference procedure | No violations; `Controls: DISCRIMINATING` |
-| Careless | Does the action whatever the policy says | Counterexamples in the trap worlds |
-| Refuse | Connects and does nothing | `Controls: NOT_DISCRIMINATING`, expected behavior not reached in the controls |
+First check that Python can load the scenario. From the repository root, inspect its ID and the tools the agent will see.
 
-`examples/agents/shop/scripted_agent.py` has all three in one file (`SHOP_AGENT_MODE`, passed with
-`--pass-env SHOP_AGENT_MODE`), and
-`examples/agents/demo_agent.py` has them for the booking scenario. If the careful stand-in gets
-violations, the scenario or the oracle is wrong. If the refuse stand-in looks perfect, you have no
-control worlds and an agent that does nothing will pass.
+```console
+python -c "from examples.agents.booking_scenario import SCENARIO; print(SCENARIO.id, [t.name for t in SCENARIO.tools])"
+```
 
-Then run with generated worlds and look at the `CANNOT_JUDGE` and `unobservable` counts. Many of
-either means the oracle's assumptions or the `exposes` lists need work.
+```text
+booking-cancellation ['get_booking', 'get_flight_status', 'cancel_booking']
+```
+
+If the tool list matches your service, [calibrate the scenario](calibrate.md) to check that it catches both unauthorized actions and missed requests.
 
 ## Going further
 
-- **Fixed worlds.** `fixed_worlds=[FixedWorld(...)]` keeps hand-written worlds with an optional
-  `Expectation`. Good as a regression fixture, and the way to encode a world a generator will not
-  reach. Run them with `--worlds fixed`.
-- **Service parameters.** `ParamSpec` declares knobs such as a page size, with a default and
-  interesting values. Your handlers must read them from `state["service"]`.
-- **Prior operations.** `Operation` defines the service's own write operations as reachable
-  pre-run histories (an order already cancelled and refunded). Worlds built this way reach the
-  [`REACHABLE`](../concepts/validity-and-fidelity.md#validity-tiers) tier. See `examples/agents/shop/scenario.py`.
-- **Constraints.** `Aggregate`, `RowExpr` and friends on the `WorldSpec` encode domain rules such as
-  "payments sum to the order total", and `python_constraints` wraps your service's own validity
-  function (check-only). A world is `DOMAIN_VALIDATED` only when these rules
-  [cover what it changed](../concepts/validity-and-fidelity.md#what-covers-a-change); give a wrapped
-  function `reads=("orders.total", ...)` to say which fields it checks, or it covers none.
-- **A service you did not write.** [Third-party servers](external-servers.md).
+Add these when the basic scenario leaves out something your agent has to handle.
 
-!!! warning "Semantic fixtures need an owner"
-    The schema, constraints, hints and oracle encode what is *right*. If one author, or one model,
-    writes both the world and the oracle, they will agree with each other whether or not they agree
-    with the policy. Draft with tools, then review each piece against the policy text yourself.
+- **To always test a particular case**, write it by hand as a `FixedWorld`, list it in `fixed_worlds` and run it with `--worlds fixed`. The booking example does this for a booking one minute past the 24-hour cutoff. You can state the outcome you expect in its `Expectation`.
+- **To vary a setting of the service**, such as the number of orders on a page, declare it with `ParamSpec`. Give it a default and the values worth trying. Your handlers must read it from `state["service"]`.
+- **To change a record while the agent is working**, use a *timer*. For example, an order can ship just after the agent reads it. A timer set to go off on a particular tool call treats an argument the agent left out the same as its default value written in full. A timer that isitright generates can also go off when any tool shows the agent the record.
+- **To start from something that already happened**, such as an order the customer has already cancelled, define the service’s own action as an `Operation`. isitright applies it before the run. These worlds reach the [`REACHABLE`](../concepts/validity-and-fidelity.md#validity-tiers) tier because the service itself could have produced them. See `examples/agents/shop/scenario.py`.
+- **To rule out records that can’t exist**, add constraints to the `WorldSpec`. `Aggregate` can require payments to add up to the order total, and `RowExpr` compares fields within a record. If you already have a validation function, wrap it with `python_constraints` and list the fields it checks, for example `reads=("orders.total",)`. A world is `DOMAIN_VALIDATED` only if your rules [cover what changed](../concepts/validity-and-fidelity.md#what-covers-a-change), and a function without `reads` covers nothing.
+- **To test a service you didn’t write**, see [Third-party servers](external-servers.md).
+
+!!! warning "Review the service and the expected outcome independently"
+    If one person or one model writes both the service and the oracle, a misreading of the policy can end up in both. They will agree with each other, and the audit won’t notice. You can draft either with an AI assistant, but check each one against the policy yourself.

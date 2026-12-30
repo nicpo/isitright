@@ -1,84 +1,41 @@
 # Onboarding with an LLM
 
-An audit has a few inputs that nobody has written down yet: [domain rules](../sql/domain-constraints.md), [hints](../concepts/hints.md), the [oracle](../concepts/oracles-and-roles.md), a
-[scenario](../agents/write-a-scenario.md) around a service. They are the slow part of a first run. An LLM can draft most of them in
-minutes from material you already have, and you review the draft.
+Suppose your invoice table has no missing payments. An AI assistant profiles the rows and proposes making `amount_paid` mandatory. Should you accept that rule?
 
-This section gives you prompt templates for that, and says where the drafts need your judgment.
-Nothing here is required. isitright itself never calls a model. The templates cover the SQL and agent
-packs; the [data](../data.md) and [research](../research/index.md) packs have no templates yet.
+If your billing system leaves the payment blank until the first instalment arrives, the rule would prevent the audit from trying exactly the case that exposes a mistake in the [SQLite example](../get-started/sql.md). A large language model (LLM) can describe the rows you have. You decide which other rows are possible.
 
 ## What is manual, and what can be drafted
 
-=== "SQL"
+Start with a passing eval case and the material you already use to judge it. The prompts in these guides are optional. You run them in your own assistant.
 
-    | Manual step | Automate with | You still decide |
-    |---|---|---|
-    | Turn passing eval cases into a suite file | A script, no LLM ([Audit a suite](../sql/audit-a-suite.md)) | Which cases are in scope |
-    | Get the schema as DDL | `pg_dump --schema-only`, or a prompt that fits it to the [supported subset](../sql/supported-sql.md) | Whether the trimmed schema still represents your world |
-    | Write domain constraints | A profile script plus a prompt that drafts rules and questions | **Every rule.** A drafted rule is enforced as a real constraint |
-    | Choose comparison policy | Read the questions, set `--ordering` | Whether order matters |
-    | Review findings | A triage prompt | Which side is wrong |
-    | Hints | Nothing to do: harvested from your queries | |
+| What you have | Ask the assistant to draft | What to check yourself |
+|---|---|---|
+| [SQL queries and a schema](sql.md) | A constraints file and, if needed, a simplified schema | Check each rule against the application. Decide whether result order matters. |
+| [A tool list and sample responses](agents.md) | A simulated service with tool handlers | Compare reads, writes and errors with the actual service. |
+| A task and a written policy | An [oracle](../glossary.md#oracle){.ir-term} that decides what the agent should do | Settle ambiguous cases or say when the oracle can’t judge. |
+| A working scenario | [Hints](../concepts/hints.md), scripted agents and a wrapper for your agent | [Calibrate](../agents/calibrate.md) before connecting a paid agent. |
+| [A finding](triage.md) | A comparison of the two results | Work out the expected answer independently. |
 
-=== "Agents"
-
-    | Manual step | Automate with | You still decide |
-    |---|---|---|
-    | Model the service: entities, tools, handlers | A prompt that drafts a scenario from your tool list and sample responses | Every handler matches the real service |
-    | Declare hints | A prompt that drafts them from the task and policy; `--hints` or `agents hints propose` | Which to confirm |
-    | Write the oracle: invariants and a reference procedure | A prompt, in a **separate session** from the world | Whether it matches the policy |
-    | Wrap your agent in a command | A prompt for your framework | |
-    | Build calibration stand-ins | A prompt for careful, careless and refuse agents | |
-    | Review findings | A triage prompt | Which side is wrong |
+You can also start directly from [recorded data analysis programs](../data.md) or [research documents and a question](../research/connect.md). Those guides show the file formats.
 
 ## The rules for LLM-drafted inputs
 
-These come from how audits fail. Follow them and a draft is a head start, not a trap.
-
-1. **The LLM drafts, you approve.** A scenario, a rule set and an oracle encode what is *right*. If
-   the same model writes the world and the oracle, they will agree with each other whether or not
-   they agree with your policy. Review every semantic piece against the policy text itself.
-2. **Separate the author of the world from the author of the oracle.** Use two sessions. Give the
-   oracle session the task and policy text and the tool list, and *not* the handlers or the
-   world. Where the oracle is written without seeing the implementation, agreement means more.
-3. **Mark drafts.** Start each drafted file with a comment such as
-   `# Proposed fixture: pending owner review`, and remove it only when you have reviewed it.
-4. **Proposed is not declared.** Hints from `agents hints` carry a `proposed` status. They prioritize
-   the search and never grant a [validity tier](../concepts/validity-and-fidelity.md#validity-tiers). Constraints take the same status: mark
-   drafted ones `proposed` (`x-status: proposed` at the top of a SQL constraints file, `status: proposed`
-   on a rule elsewhere) until you have reviewed them. A proposed rule is enforced and never gives
-   `DOMAIN_VALIDATED`. A drafted rule that is wrong either hides real counterexamples or invents false ones.
-5. **Run it.** A draft that does not load, or that a scripted careful agent fails, is wrong. See
-   [calibrate](../agents/write-a-scenario.md#calibrate-before-you-spend-money).
-6. **Keep secrets and data out of prompts.** Paste schemas, tool definitions, task text and
-   *synthetic or anonymized* sample responses. Do not paste credentials, personal data or production
-   rows. The profile script has a mode that omits values for this reason.
+1. **Share only what the assistant needs.** Use a schema, a policy and synthetic examples. Leave credentials, personal information and production rows out of prompts. The [SQL profiling script](sql.md) accepts `--no-values`.
+2. **Draft the service and the oracle in separate sessions.** Give the second session the task, policy and tool definitions. Leave out the handlers so the assistant can’t silently copy a mistake into the expected result.
+3. **Mark drafts for review.** Use a comment such as `# Pending review` where the file format allows comments. Check each assumption against the original policy before accepting it.
+4. **Check which rules are already active.** Use `x-status: proposed` at the top of a SQL constraints file or `status: proposed` on individual rules that support it. Proposed constraints can already exclude worlds. Proposed hints can steer the search. Neither earns [domain validation](../concepts/validity-and-fidelity.md#validity-tiers).
+5. **Try a case whose answer you know.** If a careful script fails, compare its trace with the policy and the simulation before changing your agent.
 
 ## Give the LLM context first
 
-Prompts work better when the model knows what isitright is. Either point it at
-[`llms.txt`](https://docs.isitright.ai/llms.txt) or paste this primer at the top of the session:
+Share [the documentation index](https://docs.isitright.ai/llms.txt) or paste this introduction before a setup prompt.
 
 ```text
-You are helping me set up isitright, a tool that stress-tests agent evals: does an eval case still pass when the data changes? It takes a passing eval
-case and searches for valid changes to the world (a database, a service's state) under which the
-pass no longer holds. It needs:
-- a world spec: an entity schema (collections with typed fields, keys, references), constraints
-  (which states are valid), and for services the tool list;
-- hints: facts from the task text that tell the search which entities and fields matter. Kinds:
-  lookup {collection, fields, value}, ordering {collection, field, direction asc|desc},
-  gate {collection, field, allows, action}, scope {collection, where}, threshold {path, value} or
-  {collection, count}, json_path {path, same_as, values: [text, ..]}, and for data tasks column {collection, field},
-  literal {path, value}, tolerance {basis, abs and/or rel};
-- an oracle: invariants and a reference procedure that recompute what is right in a changed world.
-A disagreement between agent and oracle is evidence, not a verdict on who is wrong. Drafts you write
-will be reviewed by me. Where something is ambiguous, say so and ask, or list it as an assumption.
-Never invent collections, fields or tools that I did not give you.
+Help me prepare an isitright audit of a passing agent eval. The audit changes the data or service records and checks whether the agent still meets the task.
+
+Use only the tables, fields and tools I supply. For each proposed rule, quote the evidence for it and describe one case it would exclude. Separate observed patterns from requirements. List assumptions and ask me about anything the policy leaves open.
 ```
 
 ## Where to go
 
-- [SQL setup](sql.md): profile script, constraints prompt, DDL fitting prompt.
-- [Agent setup](agents.md): scenario, hints, oracle, agent wrapper and calibration prompts.
-- [Reviewing findings](triage.md): a prompt and a checklist for deciding which side is wrong.
+Use [SQL setup](sql.md) to draft database rules or [agent setup](agents.md) to build a scenario. If you already have a report, start with [reviewing findings](triage.md).

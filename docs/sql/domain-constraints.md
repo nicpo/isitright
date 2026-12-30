@@ -2,7 +2,7 @@
 
 Suppose the billing system accepts an invoice before it records a payment. A missing payment is possible. A negative payment is impossible if the system records refunds separately and rejects negative amounts.
 
-Tell isitright which changes are allowed with a **domain constraint**. The audit checks each changed database against your rules before running the queries. The report also tells you how much of the example those rules cover.
+Tell isitright which changes are allowed with a *domain constraint*. The audit checks each changed database against your rules before running the queries. The report also tells you how much of the example those rules cover.
 
 <span id="format"></span>
 
@@ -47,7 +47,7 @@ Open `artifacts/covered/case_report.md`. In this run, isitright shrank the examp
 | 80 | 10 | 70 |
 | 100 | `NULL` | Omitted because the subtraction returns `NULL` |
 
-The agent counts the second invoice’s 100 in its total. It returns 170. The reference returns 70. Now copy the YAML to `partial.yaml` and delete just the last line, the rule for `amount_paid`. Run the same pair again.
+The agent’s query counts the second invoice’s 100 in its total and returns 170, while the reference returns 70. Now copy the YAML to `partial.yaml` and delete just the last line, the rule for `amount_paid`. Run the same pair again.
 
 ```console
 isitright sql check --database invoices.sqlite --reference examples/sqlite/reference.sql \
@@ -77,7 +77,16 @@ Compare **Validity** in the two reports. The answers stayed the same in these ru
 
     Rows removed while [shrinking the example](../concepts/minimization-and-replay.md) count too. To preserve coverage, isitright may keep extra rows in tables without rules, even if the queries never read them.
 
-The case report says what it can establish. With no constraints file and no validator, it says no domain rule was supplied. When a file or a validator was supplied, a changed world passed it and the declared rules do not cover all the changes (a partial file, a proposed file, a validator without `reads`), it says the evidence passed the supplied checks, names the columns nothing covered and asks you to check whether those values can occur. When declared rules cover the changes, it says so and the finding is `DOMAIN_VALIDATED`. Where there is no validated change to speak of, such as a difference on your original data or a case with no finding, it says only that domain checks were supplied and coverage of the evidence was not established.
+The report also explains the label in a sentence. Use it to decide what to check next.
+
+| What happened | What the report tells you |
+|---|---|
+| You supplied no rules | No domain rule was supplied. Decide for yourself whether the rows are plausible. |
+| The changed rows passed your rules, but the rules don’t cover every change | The evidence passed the supplied checks. The report names the columns no rule covered, so you can check whether those values can occur. |
+| Your rules cover every change | The evidence passed every supplied rule. The finding is `DOMAIN_VALIDATED`. |
+| There’s no changed data to check, because the queries already disagree on your original data or the audit found nothing | Checks were supplied, but their coverage wasn’t established. |
+
+You’ll see the second result if your file covers only some columns, if it’s still marked as proposed or if a [Python validator](#rules-that-span-rows-or-tables) doesn’t list the columns it reads.
 
 ## What to write
 
@@ -145,7 +154,7 @@ report = check(
 
 List the columns the rule checks in `reads`. Without that declaration the validator still rejects invalid data but contributes no coverage. An unknown column causes an input error.
 
-Validators run your Python code on each candidate. Use trusted code. If a validator always raises an exception or returns `INDETERMINATE`, no candidate passes. The CLI accepts constraints files. Use the Python API for validators.
+isitright runs your validator on every changed database it considers, so use only code you trust. If the validator always raises an exception or returns `INDETERMINATE`, no change can pass and the audit has nothing to test. You can use validators only through the Python API, because the command line accepts just constraints files.
 
 ## Uniqueness without a key
 
