@@ -8,7 +8,7 @@ which is reported instead.
 
     python tools/measure_memory.py [--repeat 5] [--json out.json]
 
-CI runs it for information (``ci.yml``); the numbers are copied into ``docs/data.md``.
+CI runs it for information (``ci.yml``); the numbers are copied into ``docs/data/run.md``.
 """
 
 from __future__ import annotations
