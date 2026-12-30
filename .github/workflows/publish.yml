@@ -1,14 +1,61 @@
 name: Publish distributions
 
+# A push to main publishes when the version there is a release (X.Y.Z) with no tag yet, which is
+# what merging a release pull request produces. Running it by hand publishes whatever version main
+# holds. TestPyPI waits for the build job; PyPI also waits for approval of the pypi environment.
+
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
 jobs:
-  build:
+  check:
     if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.decide.outputs.publish }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Decide whether to publish
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/isitright/__about__.py)
+          if [ -z "$version" ]; then
+            echo "::error::No version in src/isitright/__about__.py."
+            exit 1
+          fi
+          publish=true
+          if [ "$EVENT" = push ]; then
+            if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "${version} is not a release version: nothing to publish."
+              publish=false
+            else
+              found=0
+              git ls-remote --exit-code --tags origin "refs/tags/v${version}" > /dev/null || found=$?
+              if [ "$found" = 0 ]; then
+                echo "v${version} is already tagged: nothing to publish."
+                publish=false
+              elif [ "$found" != 2 ]; then
+                echo "::error::Could not read the tags."
+                exit 1
+              fi
+            fi
+          fi
+          echo "publish=${publish}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    if: needs.check.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
