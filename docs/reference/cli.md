@@ -1,246 +1,296 @@
 # CLI reference
 
-```text
-isitright --version
-isitright sql    check | suite | replay | export | slice
-isitright agents run | replay | export | order | hints propose | hints confirm
-isitright data   check | audit | replay | export
-```
+Choose a command by what you have ready to audit. Append `--help` to any command to see the options in your installation. Run `isitright --version` to identify the installed package.
 
-Run any command with `--help` for the options as your installed version defines them.
+| I have… | Start here | Use the result |
+|---|---|---|
+| Two SQL queries or a file of pairs | [`sql check`](#isitright-sql-check) or [`sql suite`](#isitright-sql-suite) | [Extract rows](#isitright-sql-slice) or [test a fix](../sql/audit-a-suite.md#test-a-fix-on-the-same-invoice) |
+| An agent that takes actions through tools | [`agents run`](#isitright-agents-run) | Compare [rankings](#isitright-agents-order) and [stopping rules](#isitright-agents-stopping) |
+| Analysis code or an agent that writes it | [`data check`](#isitright-data-check-tasks) or [`data audit`](#isitright-data-audit-task) | [Check the saved result](#isitright-data-replay-report) |
+| Documents and a question | [`research check`](#isitright-research-check-corpus) | [Replay a finding](#isitright-research-replay-artifact) |
+| A completed audit | [Publish counts](#isitright-record-publish-source-destination) or [verify a record](#isitright-record-verify-record-report-salt-file-file) | [Interpret exit codes](#exit-codes) |
 
 ## `isitright sql check`
 
-Compare one query pair on perturbed worlds of a database or schema.
+Compare one pair on changed data. Supply `--database` or `--schema`. The [SQLite quick start](../get-started/sql.md) includes both query files. Choose `--dialect` for the syntax used in the files and `--engine` for the system that executes them.
 
-| Option | Default | Notes |
+### Query files and data
+
+| Option | Default | What it controls |
 |---|---|---|
-| `--reference FILE` | required | Gold query, one read-only `SELECT` |
-| `--candidate FILE` | required | Generated query |
-| `--engine sqlite\|postgres\|duckdb` | by `--dialect` | Where states run. `postgres` is native; `duckdb` is emulated. Without `--dialect`: `sqlite` |
+| `--reference` | required | Path to the reference query, a single read-only `SELECT`. |
+| `--candidate` | required | Path to the query the agent wrote. |
+| `--database FILE` | none | SQLite file |
+| `--schema` | none | A file of table definitions in the input SQL dialect. Use this instead of `--database`. |
+| `--constraints FILE` | none | JSON Schema domain rules, YAML or JSON |
 | `--dialect sqlite\|postgres\|bigquery\|presto\|trino` | follows `--engine` | The SQL the queries are written in. `bigquery`, `presto` and `trino` run on `duckdb` |
+| `--engine sqlite\|postgres\|duckdb` | by `--dialect` | Where the queries run. `postgres` is native. `duckdb` is emulated. If you omit both options, the engine is SQLite. |
 | `--param NAME=VALUE` | none | Fills `<NAME>` and `{{ NAME }}` placeholders in both queries (repeatable) |
-| `--column-policy positional\|by_name\|names_and_positions\|contained` | `positional` | `contained`: each reference column equals some candidate column, at any position |
+| `--gold-trusted` / `--gold-untrusted` | unknown | State that the reference query is right or is not known to be. The report says so beside a finding |
+
+### When results count as equal
+
+| Option | Default | What it controls |
+|---|---|---|
+| `--preset` | none | Use the [benchmark rules](sql-comparison.md#benchmark-presets) for `bird` or `spider2`. Omit individual comparison overrides. |
+| `--ordering auto\|ordered\|unordered` | `auto` | `auto` requires order only when the reference has a top-level `ORDER BY` |
+| `--column-policy` | `positional` | Match columns by position, by name (`by_name`), by both (`names_and_positions`) or allow extra candidate columns (`contained`). |
 | `--reference-columns 0,2` | all | Compare only these reference columns (0-based) |
-| `--column-vectors` | off | Compare columns as independent sorted vectors when unordered |
-| `--null-as-zero` | off | Count NULL as 0 when comparing |
-| `--nan-as-zero` | off | Count a numeric NaN as 0 when comparing; text is never read as NaN |
-| `--wall-time SECONDS` | none | Stop the search after this long; the report says it was stopped by the time cap |
-| `--nested-scope path\|column` | `path` | Nested columns (BigQuery, Presto, Trino): generate and mutate only the paths the queries read, or every field of a column they read (the 0.7 behavior). New in 0.9 |
-| `--confirm bigquery\|trino\|connection` | none | Re-run findings on a native host with the state inlined |
-| `--connection MODULE:FUNCTION`, `--trust-code` | none | The function for `--confirm connection`: `run(sql) -> (columns, rows)` |
-| `--bq-project`, `--max-bytes-billed`, `--env-file` | none, 100 MB | BigQuery project, cap on bytes billed per query, a file from which only `GOOGLE_APPLICATION_CREDENTIALS` is read |
-| `--trino-host`, `--trino-port`, `--trino-user`, `--trino-catalog`, `--trino-schema` | `localhost`, 8080, `isitright`, `memory`, `default` | Trino server for `--confirm trino` |
-| `--database FILE` | | SQLite file |
-| `--schema FILE` | | DDL file (SQLite DDL for sqlite; PostgreSQL DDL for postgres and duckdb) |
-| `--constraints FILE` | | JSON Schema domain rules, YAML or JSON |
-| `--seed N` | `0` | |
+| `--column-vectors` / `--no-column-vectors` | off | Compare columns as independent sorted vectors when unordered |
+| `--numeric-policy` | `strict` | Keep numeric types distinct or compare numbers by value with `by_value`. |
+| `--float-mode` | `isclose` | Use the tolerances below or choose `exact`. |
+| `--float-rtol X`, `--float-atol X` | `1e-9`, `1e-12` | Relative and absolute tolerances for `isclose`. |
+| `--null-as-zero` / `--no-null-as-zero` | off | Count NULL as 0 when comparing |
+| `--nan-as-zero` / `--no-nan-as-zero` | off | Count a numeric NaN as 0 when comparing. Text is never read as NaN |
+
+### Search limits
+
+| Option | Default | What it controls |
+|---|---|---|
+| `--seed` | `0` | Repeat the search order for the same settings and inputs. |
 | `--max-attempts N` | `500` | Candidate worlds |
 | `--minimization-attempts N` | `500` | [Minimization](../concepts/minimization-and-replay.md) budget |
 | `--timeout SECONDS` | `30.0` | Per query |
-| `--max-result-rows N` | `10000` | |
-| `--column-policy positional\|by_name\|names_and_positions` | `positional` | |
-| `--ordering auto\|ordered\|unordered` | `auto` | `auto` requires order only when the reference has a top-level `ORDER BY` |
-| `--float-mode exact\|isclose` | `isclose` | |
-| `--float-rtol X`, `--float-atol X` | `1e-9`, `1e-12` | |
-| `--output-dir DIR` | `artifacts/check` | |
-| `--format json\|markdown\|both` | `both` | |
+| `--max-result-rows` | `10000` | Maximum rows to read per query result. |
+| `--wall-time SECONDS` | none | Stop the search after this long. The report says it was stopped by the time cap |
+| `--nested-scope` | `path` | Generate and change the nested paths the queries read. Use `column` for all fields in those columns. |
+
+### Native confirmation
+
+| Option | Default | What it controls |
+|---|---|---|
+| `--verify-native` / `--no-verify-native` | on | Re-execute DuckDB findings on PostgreSQL when installed |
+| `--confirm bigquery\|trino\|connection` | none | Re-run findings on a native host with the state inlined |
+| `--connection MODULE:FUNCTION`, `--trust-code` | none | The function for `--confirm connection`: `run(sql) -> (columns, rows)` |
+| `--bq-project`, `--max-bytes-billed`, `--env-file` | none, 100 MiB | BigQuery project, cap on bytes billed per query, a file from which only `GOOGLE_APPLICATION_CREDENTIALS` is read |
+| `--trino-host`, `--trino-port`, `--trino-user`, `--trino-catalog`, `--trino-schema` | `localhost`, 8080, `isitright`, `memory`, `default` | Trino server for `--confirm trino` |
+
+### Reports and CI
+
+| Option | Default | What it controls |
+|---|---|---|
+| `--output-dir DIR` | `artifacts/check` | Destination for the case report and evidence. |
+| `--format json\|markdown\|both` | `both` | Choose JSON, Markdown or both. |
+| `--fail-on` | `none` | Exit with `3` on `domain-counterexample` or `any-counterexample` when the selected [CI policy](../guides/ci.md) applies. |
 | `--fail-on-emulated` | off | Count an emulated counterexample that no native engine verified (`sql check`, `sql suite`) |
 | `--allow-unaudited` | off | Exit with the policy's code when no case was audited, instead of 4 (also `research check`, `data check`, `data audit`) |
-| `--fail-on none\|domain-counterexample\|any-counterexample` | `none` | Exit code 3. The live research modes also accept `rate-increase` and `observed-failure` ([CI](../guides/ci.md#live-agent-gates)) |
-| `--verify-native` / `--no-verify-native` | on | Re-execute DuckDB findings on PostgreSQL when installed |
-| `--gold-trusted` / `--gold-untrusted` | unknown | State that the reference query is right or is not known to be; the report says so beside a finding (0.7) |
 
-Writes `case_report.json`, `case_report.md`, and for a counterexample `counterexample.sql` and
-`replay.json`. For `postgres` and `duckdb` the output directory must not already exist.
+With `--format both`, look for `case_report.json` and `case_report.md`. A counterexample also gives you `counterexample.sql` and `replay.json`. Use a fresh output directory for PostgreSQL or DuckDB.
 
 ## `isitright sql suite`
 
-Audit a JSONL suite with per-case isolation and ranking. Takes the options above plus:
+Run [a file of query pairs](../sql/audit-a-suite.md). Replace `--reference` and `--candidate` with `--cases` and set reference trust per case using `gold_trusted`. The comparison, search, confirmation and CI options above still apply.
 
-| Option | Default | Notes |
+| Option | Default | What it controls |
 |---|---|---|
-| `--cases FILE` | required | JSONL: `case_id`, `reference_sql`, `candidate_sql`, optional `question`; other fields are kept as metadata |
-| `-v`, `--verbose` | | Every case and written artifact |
-| `-q`, `--quiet` | | Totals and the report directory only |
+| `--cases FILE` | required | One JSON object per line with `case_id`, `reference_sql` and `candidate_sql`. Include `question` if available. |
+| `-v`, `--verbose` | off | Every case and written artifact |
+| `-q`, `--quiet` | off | Totals and the report directory only |
 | `--output-dir DIR` | `artifacts/suite` | Writes `suite_report.json`, `suite_report.md` and `cases/NNNN-<id>/` |
 
 ## `isitright sql replay REPORT`
 
-Rebuild the first counterexample of a case report from its recorded world and compare both outputs.
-Options: `--timeout` (30.0), `--max-result-rows` (10000).
+Rebuild the recorded database and compare both results with the saved outputs. Each query has a `--timeout` of 30 seconds and a `--max-result-rows` limit of 10,000 by default.
 
 ## `isitright sql export REPORT --output FILE`
 
-Append the report's counterexamples as eval cases, one JSON object per line.
+Append one JSON object per counterexample. Repeating the command appends the same cases again. See [Replay and export](../guides/replay-and-export.md).
 
 ## `isitright sql slice`
 
-Cut a small SQLite database holding the rows the reference query used.
+Extract rows for one reference query into a new SQLite file. For a suite, make a separate slice for each case.
 
 | Option | Default | Notes |
 |---|---|---|
-| `--database FILE` | required | |
-| `--reference FILE` | required | |
+| `--database FILE` | required | Input file |
+| `--reference FILE` | required | Input file |
 | `--output PATH` | required | A new SQLite file |
 | `--cap N` | `25` | Joined tuples of the reference query to keep |
 | `--pad N` | `5` | Rows kept of each table only a subquery names |
 
 ## `isitright agents run`
 
-Run an agent on the [baseline](../concepts/live-agents.md#baseline-first) and on every valid world of a [scenario](../agents/write-a-scenario.md).
+Run a [scenario](../agents/write-a-scenario.md) on the original records, then on the selected changes. The [run budget](../guides/tune-live-audits.md) can stop the audit before it tries every eligible world.
 
-| Option | Default | Notes |
+### Connect the agent
+
+| Option | Default | What it controls |
 |---|---|---|
 | `--scenario REF` | required | `module:attr` or `file.py:attr`. The referenced code is executed |
 | `--agent-command CMD` | required | `{mcp_config}`, `{task_file}`, `{run_dir}` are substituted |
-| `--trust-code` | | Required: confirms the scenario is trusted code |
-| `--worlds generated\|fixed\|all` | `generated` | |
-| `--trials N` | `4` | Runs per world; also the baseline count |
-| `--baseline-trials N` | | Baseline runs when they should differ |
+| `--trust-code` | required | Allow the scenario’s Python code to run. |
+| `--pass-env NAME` | none | A variable the agent receives, such as its model API key (repeatable). The agent gets no other variable beyond the [allowlist](../agents/run-your-agent.md#environment). A name that is not set: exit code 2 |
 | `--timeout SECONDS` | `300.0` | Per agent run |
-| `--seed N` | `0` | Seed for world generation, ranking and the per-run seeds isitright records; not passed to the agent; recorded in the report |
-| `--pass-env NAME` | | A variable the agent receives, such as its model API key; repeatable. The agent gets no other variable beyond the [allowlist](../agents/run-your-agent.md#environment). A name that is not set: exit code 2 (new in 0.9) |
-| `--max-worlds N` | `50` | Safety rail after ranking |
-| `--world ID` | | Run only this world, repeatable |
-| `--attempts N` | `20000` | Candidate worlds the generation may visit |
-| `--ranking diverse\|screening\|coverage\|random` | `diverse` | |
-| `--stratum-patience N` | `10` | `0` = never |
-| `--run-patience N` | `30` | `0` = never; the floor of the run rule |
-| `--run-patience-share S` | `0.10` | The run rule stops after the larger of `--run-patience` and this share of the worlds ranked; `0` = the fixed number. **More worlds run than with 0.8's fixed 30, so more paid agent runs are possible: set `--max-money`, `--max-runs` and `--max-worlds`** |
-| `--max-trials N` | `20` | Most pairs per world for the [sequential test](../concepts/live-agents.md#sequential-testing-per-world); each pair is two runs (the world and a fresh baseline run) |
-| `--sequential` / `--no-sequential` | on | |
+| `--hints FILE` | none | A [hints](../concepts/hints.md) file. Confirmed hints count as declared, others as proposed |
+
+### Select worlds
+
+| Option | Default | What it controls |
+|---|---|---|
+| `--worlds generated\|fixed\|all` | `generated` | Use generated changes, fixed examples or both. |
+| `--world ID` | none | Run only this world, repeatable |
+| `--seed N` | `0` | Seed for world generation, ranking and the per-run seeds isitright records. The agent itself doesn’t receive this seed. |
+| `--attempts` | `20000` | Limit the candidates visited during generation, before the agent runs. |
+| `--ranking diverse\|screening\|coverage\|random` | `diverse` | Choose the order in which to try worlds. |
+| `--max-worlds` | `50` | Maximum number of ranked worlds to try. |
+
+### Repeat and stop
+
+| Option | Default | What it controls |
+|---|---|---|
+| `--trials` | `4` | Initial runs per changed world. Also sets the size of the shared baseline unless overridden. |
+| `--baseline-trials` | `--trials` | Runs on the original records before testing changes. |
+| `--sequential` / `--no-sequential` | on | Follow up on failures with fresh pairs. |
+| `--max-trials N` | `20` | Most pairs per world for the [sequential test](../concepts/live-agents.md#sequential-testing-per-world). Each pair is two runs (the world and a fresh baseline run) |
+| `--stratum-patience` | `10` | Stop a group after this many worlds without a finding. Use `0` to disable. |
+| `--run-patience` | `30` | Minimum stretch without a finding or a new feature before stopping. Use `0` to disable this rule. |
+| `--run-patience-share` | `0.10` | Wait for the larger of this fraction of ranked worlds and `--run-patience`. Use `0` for the fixed count alone. |
 | `--minimize` / `--no-minimize` | off | Costs runs |
-| `--hints FILE` | | A [hints](../concepts/hints.md) file; confirmed hints count as declared, others as proposed |
-| `--max-money X` | | Needs agent-reported cost |
-| `--max-runs N`, `--max-seconds S` | | |
-| `--output-dir DIR` | `artifacts/agents-run` | |
-| `--fail-on none\|invariant-violation\|any-finding\|rate-increase\|observed-failure` | `none` | Exit code 3. `any-finding` and `rate-increase` need a decided rate increase; `observed-failure` also trips on an observation ([CI](../guides/ci.md#live-agent-gates)) |
+| `--max-money X` | none | Needs agent-reported cost |
+| `--max-runs N`, `--max-seconds S` | none | Cap the total number of runs or elapsed seconds. |
+
+### Save the results
+
+| Option | Default | What it controls |
+|---|---|---|
+| `--output-dir DIR` | `artifacts/agents-run` | Destination for reports and run directories. |
+| `--fail-on none\|invariant-violation\|any-finding\|rate-increase\|observed-failure` | `none` | Exit code 3. `any-finding` and `rate-increase` need a decided rate increase. `observed-failure` also trips on an observation ([CI](../guides/ci.md#live-agent-gates)) |
 
 ## `isitright agents replay`
 
-`--report FILE --trust-code [--findings-only] [--scenario REF]`. Replay recorded runs offline and
-check they reproduce. The report records the scenario reference as you typed it; when the scenario
-file has moved (or you replay from another directory), `--scenario file.py:SCENARIO` says where it is
-now. Without it, a recorded reference that cannot be loaded exits with code 2 and names `--scenario`.
+Give `--report FILE` and `--trust-code` to check the recorded runs offline. Add `--findings-only` to skip unrelated runs. The default is `--no-findings-only`. If the recorded scenario path no longer resolves, supply `--scenario file.py:SCENARIO`. An unresolved path returns `2`.
 
 ## `isitright agents export REPORT --output FILE [--include-observed]`
 
-Append the report's findings as eval cases (world, task, recorded trace, verdict). Findings graded `OBSERVED_FAILURE` are left out (the command says how many) unless `--include-observed` is given.
+Append the task, world, recorded trace and verdict for each eligible finding. Include `--include-observed` to save failures without a rate decision.
 
 ## `isitright agents order`
 
-`--report FILE [--trust-code] [--random-seeds N]` (default 100). Re-rank the executed worlds with each
-ordering offline; prints how many worlds each needs before the first finding. Costs nothing.
+Use `--report FILE` to compare how many executed worlds each ranking would visit before its first finding. The random comparison uses `--random-seeds 100` by default. Use `--trust-code` when loading scenario code.
 
 ## `isitright agents stopping`
 
-`--report FILE --trust-code [--shares 0,0.02,0.05,0.1,0.2,0.5] [--run-patience N] [--stratum-patience N] [--ranking diverse|screening|coverage|random]`.
-Replay the stopping rules over the worlds a finished run executed and print, per `--run-patience-share`,
-the worlds and findings each would have run and reached. Make that run with `--run-patience 0 --stratum-patience 0`. Those options do not turn off the bound on worlds with no judged run (ten in a row end a stratum or the run), and a report that bound ended is refused; see [Tuning the run rule](../concepts/live-agents.md#tuning-the-run-rule).
-Costs nothing. See [Tuning the run rule](../concepts/live-agents.md#tuning-the-run-rule).
+[Compare stopping rules](../guides/tune-live-audits.md#compare-stopping-rules) on a completed run with `--report FILE` and `--trust-code`. This uses the worlds the audit ran and makes no new agent calls.
+
+| Option | Default | What to change |
+|---|---|---|
+| `--shares` | `0,0.02,0.05,0.1,0.2,0.5` | Comma-separated values of `--run-patience-share` to compare offline. |
+| `--run-patience` | `30` | Minimum quiet stretch across groups |
+| `--stratum-patience` | `10` | Quiet stretch within one group |
+| `--ranking` | `diverse` | Also accepts `screening`, `coverage` and `random` |
+
+The help for `agents stopping` also mentions two settings you specify on [`agents run`](#isitright-agents-run) when you record the audit. The offline comparison can only use worlds that the audit actually tested.
+
+| Set on `agents run` | Default | Effect on `agents stopping` |
+|---|---|---|
+| `--max-worlds` | `50` | Sets how many worlds can enter the recording. Raise it before recording if you need a larger comparison. |
+| `--run-patience-share` | `0.10` | Sets the share used during the audit. Use `--shares` on `agents stopping` to compare several values without running the agent again. |
+
+For a fuller comparison, disable both patience rules in the original audit with `--run-patience 0` and `--stratum-patience 0`. Ten consecutive worlds without a judged run can still stop a group or the audit. The comparison rejects reports stopped by that limit.
 
 ## `isitright agents hints propose`
 
-`--scenario REF --proposer REF --trust-code [--output hints.yaml]`. Ask a proposer for hints from
-the task, policy and tool schemas, and write them to a file. The proposer is code and may call a
-model.
+Supply `--scenario REF`, `--proposer REF` and `--trust-code`. The proposer reads the task, policy and tool schemas and may call a model. Use `--output` to change the destination from `hints.yaml`.
 
 ## `isitright agents hints confirm FILE`
 
-`[--accept NAME ...] [--scenario REF --trust-code]`. Mark proposed hints confirmed; they are then
-used as declared. `--scenario` re-checks each hint against the scenario first. With no `--accept`,
-every proposed hint is confirmed.
+Review the [proposals](../onboarding/agents.md#hints) before confirming. Repeat `--accept NAME` to select individual hints. Omitting it confirms every proposal. To check them against the scenario first, supply `--scenario REF` and `--trust-code`.
 
 ## `isitright data check TASKS`
 
-`--programs FILE.jsonl --output DIR --trust-code [--attempts N] [--seed N] [--depth N] [--findings N]
-[--timeout S] [--memory-mb N] [--reuse N] [--serial] [--cache DIR] [--resume] [--only TASK_ID ...]`.
-Frozen audit of recorded programs on a task directory or a directory of them. `--reuse N` keeps a host
-process for N runs (faster, less isolated). `--cache DIR` keeps finished runs on disk and `--resume`
-continues an interrupted audit in an existing `--output` with the same settings; neither changes the
-result. See [Data analysis agents](../data.md#long-audits-resume-and-the-run-cache).
+Check saved programs on one task directory or a directory of tasks. Supply `--programs FILE.jsonl`, `--output DIR` and `--trust-code`. The [data walkthrough](../get-started/data.md) includes two example programs.
+
+| Option | Default | What it controls |
+|---|---|---|
+| `--only TASK_ID` | all | Repeat to select several tasks. |
+| `--attempts`, `--depth`, `--seed` | `300`, `2`, `0` | Search budget, changes per path and random seed. |
+| `--findings` | `1` | Findings to keep per program. |
+| `--timeout`, `--memory-mb` | `30` seconds, `2048` MB | [Execution limits](../data/run.md) for each program. |
+| `--reuse` | `1` | Runs per host process. A larger value trades isolation for speed. |
+| `--serial` / `--no-serial` | off | Check programs one at a time. |
+| `--cache DIR`, `--resume` / `--no-resume` | off | Store finished runs or continue an interrupted audit with the same settings. |
+
+Use `--allow-unaudited` to override [exit code 4](#exit-codes). Recorded programs have no `--fail-on` policy.
 
 ## `isitright data audit TASK`
 
-`--agent module:callable --output DIR --trust-code [--programs FILE] [--pass-env NAME ...]
-[--baseline-runs N] [--max-trials N] [--max-worlds N] [--ranking diverse|screening|coverage|random]
-[--stratum-patience N] [--run-patience N] [--run-patience-share S] [--max-runs N] [--max-money X]
-[--max-seconds S] [--attempts N] [--seed N] [--agent-kwargs JSON] [--agent-timeout S] [--env-file FILE]
-[--allow-failing-baseline] [--fail-on none|rate-increase|observed-failure]`. `--attempts`
-(default 300) sets both the frozen check that finds the minimized world and the live world search;
-`--agent-kwargs` are the factory's keyword arguments as JSON; `--env-file` reads only the variables
-named by `--pass-env` from a dotenv-style file (a variable already in the environment wins). Live
-audit: the agent is run on ranked worlds, each run paired with a fresh baseline run (`--max-trials`
-pairs per world, default 20), in a separate process that sees only the variables named by
-`--pass-env`. A world is first run `--baseline-runs` times and goes on to the pairs only if one of those runs failed. The audit stops with a message (exit code 2) unless every baseline run met the expectation; `--allow-failing-baseline` audits anyway. `--fail-on` is `none` by default; `rate-increase` exits 3 on a decided rate increase, `observed-failure` also on an observation. Each live finding gets a replay artifact (`findings/<id>/replay.json`) and the dataset beside it.
+Run a live agent with `--agent module:callable`, `--output DIR` and `--trust-code`. To check whether the agent repeats a mistake in saved code, also supply `--programs FILE`.
+
+| Option | Default | What it controls |
+|---|---|---|
+| `--agent-kwargs` | `{}` | JSON object passed to the agent factory. |
+| `--pass-env NAME`, `--env-file FILE` | none | Name each variable the process needs. An existing value takes precedence over the file. |
+| `--agent-timeout` | `600` seconds | Time per agent run. |
+| `--attempts`, `--seed` | `300`, `0` | Search budget for both recorded and live searches, and random seed. |
+| `--baseline-runs` | `3` | Initial runs on the original task and on each changed world. |
+| `--allow-failing-baseline` / `--no-allow-failing-baseline` | off | Continue if a baseline run fails. Otherwise the command exits with `2`. |
+| `--max-trials` | `20` | Maximum fresh pairs after an initial failure on a changed world. |
+| `--max-worlds`, `--ranking` | `40`, `diverse` | World cap and ranking. Alternatives are `screening`, `coverage` and `random`. |
+| `--stratum-patience`, `--run-patience`, `--run-patience-share` | `10`, `30`, `0.10` | [Stopping rules](../guides/tune-live-audits.md#compare-stopping-rules). |
+| `--max-runs`, `--max-money`, `--max-seconds` | unset | Total runs, reported spending and time. |
+
+Choose a [live CI policy](../guides/ci.md#the-same-policy-in-each-pack) with `--fail-on` (default `none`). The `--allow-unaudited` option suppresses exit `4`. Look for `findings/<id>/replay.json` and the dataset alongside it.
 
 ## `isitright data replay REPORT`
 
-`--trust-code [--finding N]`. Rerun a finding from its concrete minimized world. For a finding of a live audit the artifact is a recorded observation: the replay checks the reference answer on the recorded world, the recorded comparison of each agent answer with it, and runs any code the agent returned on the world. It says so and does not run the agent again.
+Use `--trust-code` and select a finding with `--finding` (default `1`). Replay checks the saved reference and comparisons, including code the agent returned, without asking it to write new code.
 
 ## `isitright data export REPORT --output DIR [--include-observed]`
 
-Write each finding as an eval case (live findings graded `OBSERVED_FAILURE` only with `--include-observed`): the dataset (CSV), the question, the gold program, the expected
-answer, and an index `cases.jsonl`.
+Write `cases.jsonl` and the data, question, reference program and expected answer for each case. Add `--include-observed` to include lone observed failures.
 
 ## `isitright research check CORPUS`
 
-[Run an audit](../get-started/research.md) on changed documents. Use [a recorded run](../research/connect.md#subjects) to check a saved answer or [connect your agent](../research/connect.md#connect-your-agent) to get a fresh one.
+Supply a directory or JSONL file, `--task FILE` and `--output DIR`. Choose one [source of answers](../research/connect.md#subjects).
 
-```bash
-isitright research check CORPUS --task task.json --output DIR \
-  (--stand-in NAME | --agent module:attr | --agent-command "..." [--pass-env NAME] | --recorded-run run.json) \
-  [--trust-code] [--hints hints.json] [--attempts 500] [--depth 2] \
-  [--retriever bm25|hashed-dense|hybrid] [--support-judge quote-contains-answer|module:attr] [--seed N] [--runs K] [--max-runs N] \
-  [--seconds S] [--max-money USD] [--timeout S] [--screen] [--no-minimize] \
-  [--allow-failing-baseline] [--record-runs DIR] [--export-observed] \
-  [--fail-on none|domain-counterexample|any-counterexample|rate-increase|observed-failure]
-```
-
-`CORPUS` is a JSONL file or a directory. Choose one subject. Both `--agent` and `--agent-command` require `--trust-code`. For the input files, tool names and report format, see [Connect a research agent](../research/connect.md).
-
-| Option | What to supply |
+| Option | What runs |
 |---|---|
-| `--agent-command` | A command with `{mcp_config}`, `{task_file}` (the plain-text question) and `{run_dir}`. Write `report.json` in that directory. |
-| `--pass-env` | One variable name per use. Only available for agent commands, which otherwise receive a restricted environment. |
-| `--max-money` | A spending limit in dollars. The agent must report its costs. See [Costs and safety](../research/connect.md#costs-and-safety). |
-| `--retriever` | `bm25` (default), `hashed-dense` or `hybrid`. The report and replay file record the [search method](../research/connect.md#compare-search-results). |
-| `--support-judge` | `quote-contains-answer` for a text check, or `module:attr` or `file.py:attr` with `--trust-code` for your own [support judge](../research/interpret.md#l2-support-of-a-claim). |
+| `--stand-in NAME` | A supplied script such as `careful` or `credulous`. |
+| `--recorded-run FILE` | Recheck a saved answer. |
+| `--agent module:attr` | Load your agent in process with `--trust-code`. |
+| `--agent-command CMD` | Start a program with `--trust-code`. Use `{mcp_config}`, `{task_file}` and `{run_dir}` in its command and repeat `--pass-env NAME` for required variables. |
 
-Start with `findings-cases.md` and `report.json` in the output directory. Findings have numbered replay files and eligible findings have eval cases. See [hosted agents](../research/connect.md#http-for-hosted-agents) for the HTTP server.
+The [bridge walkthrough](../get-started/research.md) starts with `findings-cases.md`. Use `report.json` for the detailed results.
+
+| Option | Default | What it controls |
+|---|---|---|
+| `--retriever` | `bm25` | [Search method](../research/connect.md#compare-search-results). The alternatives are `hashed-dense` and `hybrid`. |
+| `--hints FILE` | none | Additional hints as a JSON list. |
+| `--attempts`, `--depth`, `--seed` | `500`, `2`, `0` | Search budget, path length and random seed. |
+| `--runs` | `1` or `4` | Four initial runs for stochastic agents, one otherwise. |
+| `--max-runs`, `--seconds`, `--max-money` | unset | Limit calls, elapsed time or reported cost. |
+| `--timeout` | `600` seconds | Time per agent command. |
+| `--screen` / `--no-screen` | off | Replay the original trace first to select changes the agent could see. |
+| `--minimize` / `--no-minimize` | on | Try to shorten the example. |
+| `--allow-failing-baseline` / `--no-allow-failing-baseline` | off | Continue even if the original answer fails. |
+| `--support-judge` | none | Use `quote-contains-answer` or supply a [support judge](../research/interpret.md#l2-support-of-a-claim) with `--trust-code`. |
+| `--record-runs DIR` | unset | Save runs for later use. |
+| `--export-observed` | off | Write eval cases for observed failures during the audit. |
+
+The same [`--fail-on` options](../guides/ci.md#the-same-policy-in-each-pack) apply as for live data analysis. The default is `none`. Use `--allow-unaudited` to suppress exit `4`.
 
 ## `isitright research replay ARTIFACT`
 
-Reproduce a finding offline: the recorded tool calls must give the same results on the rebuilt
-corpus, the recorded report must earn the recorded verdict, and a stand-in agent run again with the
-recorded seed must give the same report. A live agent is not run again.
+Recheck the recorded tool results and verdict offline. For a built-in script, replay also checks the report produced with the recorded seed. A live agent won’t be called.
 
 ## `isitright research export REPORT --output DIR [--include-observed]`
 
-Write each finding as an eval case: the minimized corpus, the question and the expectation. A finding of a stochastic agent graded `OBSERVED_FAILURE` gets its replay artifact but no eval case at audit time (`--export-observed` writes it) and is skipped here unless `--include-observed`.
+Save each eligible corpus, question and expected response in a separate JSON file. Use `--include-observed` to include observations without a rate decision.
 
 ## `isitright record publish SOURCE [DESTINATION]`
 
-Read and validate `audit-record.json` from an audit's output directory, then write the validated
-record into `DESTINATION` (default `.isitright`) as JSON, and generate `audit-record.md` from it. Neither
-source file is copied, so nothing that is not a field of the record can reach the destination. An
-invalid record is refused (exit code 2), the salt is never written, and a destination that holds a
-`.salt` file is refused. See [Publish an audit record](../guides/audit-record.md).
+Read `audit-record.json` in the source directory and write validated JSON and Markdown to `.isitright` or the destination you choose. A destination containing a salt file is refused. [Keep the salt and report private](../guides/audit-record.md).
 
 ## `isitright record verify RECORD REPORT --salt-file FILE`
 
-Check that a record describes a full report: the outcome counts, the settings and the digest of the
-cases, which needs the salt. Exit code 0 when it does, 1 when it does not (the differences are
-printed, never the digest), 2 for an unreadable or invalid input. A successful check shows that the
-record was made from that report; it does not show who made it (a record is not signed).
+Compare the published counts, settings and case digest with the full report and private salt. A match returns `0`, a mismatch returns `1` and invalid input returns `2`. Verification checks which report the record describes. It can’t identify the author.
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
-| `0` | Completed |
-| `1` | Internal error, a replay that did not reproduce, or `INCONCLUSIVE` from `agents run` |
+| `0` | Completed without triggering the selected policy |
+| `1` | Record mismatch, internal error, a replay that did not reproduce, or `INCONCLUSIVE` from `agents run` |
 | `2` | Invalid input, including no valid world in `agents run` |
 | `3` | The opt-in `--fail-on` policy triggered |
 | `4` | No case was audited: every case `UNSUPPORTED` or `INCONCLUSIVE`, or no cases (`sql check`, `sql suite`, `research check`, `data check`, `data audit`). `--allow-unaudited` gives the policy's code instead. See [CI](../guides/ci.md#runs-that-audited-nothing) |

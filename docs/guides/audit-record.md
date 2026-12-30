@@ -14,20 +14,20 @@ In the [invoice suite](../sql/audit-a-suite.md), the audit found two counterexam
 | No verdict | The audit couldn’t settle the case. |
 | Not supported | The audit couldn’t handle this input. |
 
-The record includes the date, versions, pack, SQL engine where applicable, shared settings and range of actual attempt counts. A missing setting may have varied across cases. Check the full report for native confirmation of an emulated result.
+The record includes the date, versions, pack, SQL engine where applicable and range of actual attempt counts. It lists shared settings only, so a missing setting may have varied across cases. Check the full report for native confirmation of an emulated result.
 
 <span id="what-it-does-not-say"></span>
 
 ## Decide what you can share
 
-The record omits case IDs, questions, code, data, file paths, seeds and error messages. Check the counts before publishing them. In a one-case suite, the totals reveal exactly how that case turned out.
+The record omits case IDs, questions, code, data, file paths, seeds and error messages. The record contains no explicit per-case outcomes. However, aggregate counts may reveal how individual cases turned out. For example, in a one-case suite, the totals disclose the result.
 
 | File | Where it belongs |
 |---|---|
 | `audit-record.json` and `audit-record.md` | In the public repository if the counts are safe to share. |
 | `audit-record.salt` and the full JSON report | Together in private storage. You need both for verification. |
 
-Keep the output directory and `*.salt` out of version control. On Windows, choose a folder only you can read. If you select `--format markdown`, the audit still writes a record but won’t save the JSON report you need later.
+Keep the output directory and `*.salt` out of version control. Windows does not apply the owner-only file mode used for the salt on other platforms, so choose a folder only you can read. If you select `--format markdown`, the audit still writes a record but won’t save the JSON report you need later.
 
 ## Put it in the repository of an eval set
 

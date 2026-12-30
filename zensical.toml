@@ -76,6 +76,7 @@ nav = [
     { "CLI" = "reference/cli.md" },
     { "SQL result comparison" = "reference/sql-comparison.md" },
     { "Research changes and expected responses" = "reference/research-changes.md" },
+    { "Hint arguments" = "reference/hints.md" },
     { "Report schema" = "reference/report.md" },
     { "Python API" = "reference/python-api.md" },
   ] },

@@ -57,10 +57,10 @@ Choose the kind that describes what you know. For example, `lookup` identifies t
 | `ordering` | `collection`, `field`, `direction` (`asc` or `desc`) | Ties, boundaries and out-of-scope extremes on the ordering field | "my most recent order" |
 | `gate` | `collection`, `field`, `allows`, optional `action` | Adjacent enum values | "only a `pending` order may be cancelled" |
 | `scope` | `collection`, optional `where` | Which entities the right answer depends on | "act only on the customer you identified" |
-| `threshold` | `path` and `value`, or `collection` and `count` (optional `where`, and `group_by`: the count is the size of one group); on a field also `inclusive` and `holds` | Boundaries, cardinality boundaries, service parameters | "within 24 hours"; `list_orders` page size 10 |
-| `json_path` | `path` such as `orders.items[*].price`, optional `same_as`, optional `values` | Edits inside a JSON field: numbers, and (with a hint) text and lists of text | A per-item price a careless agent could refund instead of the total; `values` lists the facts a task names, so a list of strings gets them inserted ("the new fact is already there") and its text edited |
+| `threshold` | [See Hint arguments](../reference/hints.md#threshold) | Values and counts on either side of a cutoff | `list_orders` returns 10 orders per page |
+| `json_path` | [See Hint arguments](../reference/hints.md#json_path) | Values inside a JSON field | a per-item price that could be refunded instead of the total |
 | `column` | `collection`, `field` | Data: which fields a program or the question reads | "mean of `amount`" in the question, or a column a recorded program reads |
-| `literal` | `path`, `value`; optional `step` (a number's neighbors) and `type` (`date` or `datetime`: step a text that spells one) | Data and SQL: constants a program compares a field with | `df[df.status == 'open']` gives `status` and `'open'` |
+| `literal` | [See Hint arguments](../reference/hints.md#literal) | A constant a program compares with, and its neighbors | `df[df.status == 'open']` |
 | `tolerance` | `basis`, and `abs` and/or `rel` (optionally `path`) | Configures the answer comparator; no mutation reads it | "round to 2 decimal places" |
 | `trace` | `calls` | Reserved for the baseline trace, harvested automatically | The calls a reference procedure makes |
 | `fact_span` | `doc_id`, `quote`, `value`, `answer_type` | Research: plant, contradict, supersede, retract, duplicate | The sentence the baseline run cited and the value inside it (harvested from the trace, never from the gold answer) |

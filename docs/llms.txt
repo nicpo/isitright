@@ -87,6 +87,7 @@ Key facts for answering questions about isitright:
 - [Write a mutator or host](https://docs.isitright.ai/guides/extending/)
 - [SQL result comparison](https://docs.isitright.ai/reference/sql-comparison/): ordering, ties, collations, numeric precision and benchmark presets
 - [CLI reference](https://docs.isitright.ai/reference/cli/)
+- [Hint arguments](https://docs.isitright.ai/reference/hints/)
 - [Report schema](https://docs.isitright.ai/reference/report/)
 - [Python API](https://docs.isitright.ai/reference/python-api/)
 
