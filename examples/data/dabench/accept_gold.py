@@ -7,9 +7,9 @@ each of the benchmark's ``common_answers`` with the program's values of the same
 - a label written with a decimal point is a rounded measurement: the gold value must be within half
   a unit in the last place of the precision the question states for that answer, else of the
   label's own decimals;
-- all the values for a name are compared, as a multiset. Where a label lists each distinct value
-  once, each label needs a different gold value, and the gold may hold further values that match a
-  label, and no other value;
+- all the values for a name are compared. Where the label's values are distinct, each needs a
+  different gold value, and the gold may hold further values that match a label, and no other
+  value. Where the label repeats a value, the gold holds as many values, matched one to one;
 - names the gold reports and the label lacks are not judged (a label lists only some of the
   answers a question asks for); they are listed as ``unchecked_names``.
 
@@ -117,17 +117,17 @@ def differences_for(
         wanted = sorted(v.strip() for v in labels[0].split(",") if v.strip())
         if wanted == sorted(map(str, have[0])):
             return []
-    if len(labels) == len(have) and each_has_its_own(labels, have, stated):
-        return []
-    collapsed = len({to_value(v) for v in labels}) == len(labels) and len(have) > len(labels)
-    # a repeated value is one observation: it cannot stand for two labels whose tolerances overlap
-    distinct = [value for i, value in enumerate(have) if value not in have[:i]]
-    if (
-        collapsed
-        and each_has_its_own(labels, distinct, stated)
-        and all(any(matches(v, value, stated) for v in labels) for value in have)
-    ):
-        return []
+    if len({str(to_value(v)).casefold() for v in labels}) < len(labels):
+        # a label that repeats a value lists every one: as many values, matched one to one
+        if len(labels) == len(have) and each_has_its_own(labels, have, stated):
+            return []
+    else:
+        # a repeated value is one observation: it cannot stand for two labels that overlap
+        distinct = [value for i, value in enumerate(have) if value not in have[:i]]
+        if each_has_its_own(labels, distinct, stated) and all(
+            any(matches(v, value, stated) for v in labels) for value in have
+        ):
+            return []
     return [f"{name}: labels {labels}, gold {have}"]
 
 

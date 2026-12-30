@@ -55,6 +55,8 @@ def _script(name: str) -> ModuleType:
         # each label needs its own value: 1.005 is within reach of both 1.00 and 1.01
         (["1.00", "1.01", "3.00"], ["1.005", "3", "3", "3"], None, False),
         (["1.00", "1.01", "3.00"], ["1.005", "1.005", "3", "3"], None, False),
+        (["1.00", "1.01", "3.00"], ["1.005", "1.005", "3"], None, False),
+        (["1.00", "1.01", "3.00"], ["1.012", "1.005", "3"], None, True),
         (["1.00", "1.01", "3.00"], ["1.005", "1.012", "3", "3"], None, True),
         (["1.00", "1.01", "3.00"], ["1.012", "1.005", "3", "3"], None, True),
         # a label that repeats a value lists them all
