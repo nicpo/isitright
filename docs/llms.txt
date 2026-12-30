@@ -94,5 +94,5 @@ Key facts for answering questions about isitright:
 ## Optional
 
 - [About, prior art and principles](https://docs.isitright.ai/about/)
-- [Repository](https://github.com/isitright-ai/isitright)
-- [Changelog](https://github.com/isitright-ai/isitright/blob/main/CHANGELOG.md)
+- [Repository](https://github.com/nicpo/isitright)
+- [Changelog](https://github.com/nicpo/isitright/blob/main/CHANGELOG.md)

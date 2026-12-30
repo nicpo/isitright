@@ -110,7 +110,13 @@ isitright data export out/report.json --output cases
 Replace `my_module:make_agent` with your [agent factory](#agent-adapters). The example passes one credential by name to the separate agent process and limits the audit to 60 runs. A run can make several paid calls.
 
 ```console
-isitright data audit tasks/orders --agent my_module:make_agent --programs programs.jsonl --output live --trust-code --pass-env OPENAI_API_KEY --max-runs 60
+isitright data audit tasks/orders \
+  --agent my_module:make_agent \
+  --programs programs.jsonl \
+  --output live \
+  --trust-code \
+  --pass-env OPENAI_API_KEY \
+  --max-runs 60
 ```
 
 The audit checks the original task first. If the agent already fails it, investigate that failure before choosing `--allow-failing-baseline`. The recorded program helps rank changed datasets and the agent also tries the minimized example. Look for runs in which the agent changed its code.

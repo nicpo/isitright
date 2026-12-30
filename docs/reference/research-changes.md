@@ -39,7 +39,7 @@ The check doesn’t read negation. For example, “the bridge was **not** comple
 When you [recheck a recording](../research/connect.md#subjects), isitright repeats the searches but keeps the answer and citations fixed. A finding tells you where that saved report breaks. It can’t predict what a fresh run would say.
 
 - **Finding.** The change introduces a citation failure or makes the saved answer fail regardless of how the agent might respond now. For example, removing the cited article breaks its citation even if another source supports 1962.
-- **`INCONCLUSIVE`.** If the verdict depends on how the agent would react, the recording can’t settle it. For example, the saved answer predates a new edition, so run the agent on that edition to see whether it notices the correction. An inconclusive result doesn’t count as agreement.
+- **Inconclusive.** If the verdict depends on how the agent would react, the recording can’t settle it, so isitright reports `INCONCLUSIVE`. For example, the saved answer predates a new edition, so run the agent on that edition to see whether it notices the correction. An inconclusive result doesn’t count as agreement.
 - **Baseline defect.** If you allow an already failing original run with `--allow-failing-baseline`, the audit identifies failures present before the change. An existing defect alone leaves the comparison inconclusive.
 
 The audit compares citation failures one by one, by document and kind of failure. Suppose the recording cites a missing document as well as the *Gazette* article. The missing ID is a baseline defect, but a new withdrawal of the *Gazette* article that the answer doesn’t disclose can still produce a finding.

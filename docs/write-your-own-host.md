@@ -6,7 +6,7 @@ A *host* takes the records for one audit run and makes them available to your pr
 
     The northern sales are 10 and 20. The mean is 15, so a program that drops the fractional part gets the answer right. Add another sale of 10 and the mean becomes 13⅓. Now the program reports 13.
 
-From the repository root, run this Python example to see which records expose the mistake. It uses the [table program and its host](https://github.com/isitright-ai/isitright/tree/main/examples/hosts/table_cli) and needs no live agent.
+From the repository root, run this Python example to see which records expose the mistake. It uses the [table program and its host](https://github.com/nicpo/isitright/tree/main/examples/hosts/table_cli) and needs no live agent.
 
 ```python
 from examples.hosts.table_cli.host import audit
@@ -56,7 +56,7 @@ Start by defining which rows the search can change. Then connect the program and
 
     The handle’s `run(extra)` method accepts a list of command-line arguments and returns the rows of `out.csv` as dictionaries. Exiting the context removes the temporary directory. [Try the handle directly](guides/extending.md#a-mutator).
 
-3. **An [oracle](glossary.md#oracle){.ir-term}.** The `reference` function skips blank amounts and calculates the mean per region. The `compare` function checks the region names first and then compares the numbers with absolute and relative tolerances of `1e-9` for floating-point noise.
+3. **An oracle.** The [oracle](glossary.md#oracle){.ir-term}’s `reference` function skips blank amounts and calculates the mean per region. The `compare` function checks the region names first and then compares the numbers with absolute and relative tolerances of `1e-9` for floating-point noise.
 
 4. **Hints.** The `scope` hint selects the sales collection and the `column` hint identifies `sales.amount`.
 

@@ -87,4 +87,4 @@ A constraint that specifies allowed values can guide generation. A Python predic
 
 ## Trust
 
-Review extensions before running them. Direct imports execute Python in your process. The CLI requires `--trust-code` for scenarios that load Python. The core extension interfaces are experimental, so pin the version you test and check the [changelog](https://github.com/isitright-ai/isitright/blob/main/CHANGELOG.md) before upgrading.
+Review extensions before running them. Direct imports execute Python in your process. The CLI requires `--trust-code` for scenarios that load Python. The core extension interfaces are experimental, so pin the version you test and check the [changelog](https://github.com/nicpo/isitright/blob/main/CHANGELOG.md) before upgrading.

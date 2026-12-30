@@ -212,7 +212,10 @@ hints:
 Save the response as `hints.yaml`. Once the scenario loads, replace the path below with your scenario and `gate_pending` with a hint you reviewed. If you omit `--accept`, the command confirms every proposed hint.
 
 ```console
-isitright agents hints confirm hints.yaml --accept gate_pending --scenario my_scenario.py:SCENARIO --trust-code
+isitright agents hints confirm hints.yaml \
+  --accept gate_pending \
+  --scenario my_scenario.py:SCENARIO \
+  --trust-code
 ```
 
 The command checks the field names against your scenario. For incorrect hints, set `status: rejected` in `hints.yaml`, then add `--hints hints.yaml` to your audit command.

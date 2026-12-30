@@ -31,7 +31,7 @@ The audit found a counterexample for the first program. For the second, it found
 
 ## Compatibility
 
-The [JSON schema](https://github.com/isitright-ai/isitright/blob/main/schemas/report-0.9.schema.json) describes `isitright.core.evidence.AuditReport`. If you write a tool that reads reports from several packs, rely on the common fields. Each pack’s own details are under `extensions`.
+The [JSON schema](https://github.com/nicpo/isitright/blob/main/schemas/report-0.9.schema.json) describes `isitright.core.evidence.AuditReport`. If you write a tool that reads reports from several packs, rely on the common fields. Each pack’s own details are under `extensions`.
 
 Check `schema_version` before combining results. The reader accepts `0.4`, `0.5`, `0.6`, `0.8` and `0.9`. A report that loads may lack the evidence needed for [replay](../guides/replay-and-export.md). Rerun an older SQL audit if the saved evidence lacks the ordering and tie information required for replay and export.
 

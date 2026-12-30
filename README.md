@@ -77,7 +77,7 @@ queries needs neither.
 The quick starts below use files from `examples/`, which the package does not ship. Further demos there: `examples/sql/bigquery/` (offline, from DDL) and `examples/sql/spider2/` (Spider 2.0-lite BigQuery tasks, see [BigQuery and Presto/Trino](https://docs.isitright.ai/sql/data-warehouses/)):
 
 ```console
-git clone https://github.com/isitright-ai/isitright.git
+git clone https://github.com/nicpo/isitright.git
 cd isitright
 python -m pip install -e ".[all]"
 ```

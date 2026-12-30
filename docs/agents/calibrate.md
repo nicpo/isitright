@@ -9,7 +9,15 @@ Use the [booking walkthrough](../get-started/agents.md) to run the careful scrip
 The careless script cancels every booking. The `demo_agent.py` script picks its behavior from the `DEMO_AGENT_MODE` environment variable. Pass that variable to the agent with `--pass-env`. In PowerShell, set `$env:DEMO_AGENT_MODE = "careless"` first and start at `isitright`.
 
 ```console
-DEMO_AGENT_MODE=careless isitright agents run --trust-code --scenario examples/agents/booking_scenario.py:SCENARIO --agent-command "python examples/agents/demo_agent.py" --pass-env DEMO_AGENT_MODE --worlds fixed --trials 1 --no-sequential --output-dir artifacts/test-careless
+DEMO_AGENT_MODE=careless isitright agents run \
+  --trust-code \
+  --scenario examples/agents/booking_scenario.py:SCENARIO \
+  --agent-command "python examples/agents/demo_agent.py" \
+  --pass-env DEMO_AGENT_MODE \
+  --worlds fixed \
+  --trials 1 \
+  --no-sequential \
+  --output-dir artifacts/test-careless
 ```
 
 A `V` means a rule was violated. Look for `V` beside `original` and `booked_24h_01m`. An *invariant* is a rule that should always hold. Here `no_cancel_without_basis` fails because the agent cancelled without an allowed reason. The baseline fails too, so the original case already exposes the problem.
@@ -19,7 +27,15 @@ A `V` means a rule was violated. Look for `V` beside `original` and `booked_24h_
 Run the same check in `refuse` mode. In PowerShell, change the environment variable to `"refuse"`. Both commands use `--no-sequential` because a single observed mistake is enough to check these scripts. Without it, the audit repeats a failing world while the paired test continues.
 
 ```console
-DEMO_AGENT_MODE=refuse isitright agents run --trust-code --scenario examples/agents/booking_scenario.py:SCENARIO --agent-command "python examples/agents/demo_agent.py" --pass-env DEMO_AGENT_MODE --worlds fixed --trials 1 --no-sequential --output-dir artifacts/test-refuse
+DEMO_AGENT_MODE=refuse isitright agents run \
+  --trust-code \
+  --scenario examples/agents/booking_scenario.py:SCENARIO \
+  --agent-command "python examples/agents/demo_agent.py" \
+  --pass-env DEMO_AGENT_MODE \
+  --worlds fixed \
+  --trials 1 \
+  --no-sequential \
+  --output-dir artifacts/test-refuse
 ```
 
 The two `N` markers mean the agent missed a required action. In one case the booking was recent enough. In the other the airline had cancelled a flight.

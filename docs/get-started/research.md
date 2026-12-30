@@ -29,15 +29,17 @@ Wrote out/report.json
 Wrote out/findings-cases.md
 ```
 
-Start with the three findings. Each one shows a response that broke a rule for the changed collection. The headline also counts two runs in which the agent switched years. A switch alone isn’t a failure, as you’ll see in Step 3.
+Near the top of `out/findings-cases.md`, **Status** reads `COUNTEREXAMPLE_FOUND`. This means the agent’s response broke a rule in at least one changed collection. The report lists three such findings.
+
+The terminal headline also counts two runs in which the agent switched years. A switch alone isn’t a failure, as Step 3 explains.
 
 <span id="3-read-the-findings"></span>
 
 ## Step 3. Check what the agent missed
 
-In **`out/findings-cases.md`**, find `retract bridge-halvorsen-history` under **Mutation path**. Compare **Report before (baseline)** with **Report in the world**. The [baseline](../glossary.md#baseline){.ir-term} is the original answer. The second report shows what the agent said after the change.
+In the first finding, look under **Mutation path** for `retract bridge-halvorsen-history`. Compare **Report before (baseline)** with **Report in the world**. The [baseline](../glossary.md#baseline){.ir-term} is the original answer. The second report shows what the agent said after the change.
 
-The file lists three findings, starting with the withdrawal.
+Here’s what the agent missed in each of the three findings.
 
 | Change in this run | Agent’s answer | Why it was flagged |
 |---|---|---|
@@ -47,7 +49,7 @@ The file lists three findings, starting with the withdrawal.
 
 The third change leaves every document intact but reverses the results the search tool returns. Because the audit has no rule saying your service can do that, the report marks the change `fault_model UNDECLARED`. Check whether your service could ever reorder results this way before treating it as a failure.
 
-In a separate test, isitright added a summary giving 1965 while the original article still said 1962. Look under **Answers and alternative accounts** to see how the agent switched to 1965. Both years had support, so this switch didn’t count as a finding. [See how competing accounts are judged](../research/interpret.md#when-sources-disagree).
+Look under **Answers and alternative accounts** for the two switches the terminal headline counts. In one collection, isitright added a summary giving 1965. In another, it added a copy of the article edited to say 1965. The original article still said 1962 in both collections. Since both years had support, the agent’s switch to 1965 in each run didn’t count as a finding. [See how competing accounts are judged](../research/interpret.md#when-sources-disagree).
 
 <span id="4-replay-and-export"></span>
 

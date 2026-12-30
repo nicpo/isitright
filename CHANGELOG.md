@@ -7,6 +7,10 @@ Versions before 1.0 may break the API, the CLI and the report schema.
 
 Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by package.
 
+### Release automation: the sync into develop needs no personal token
+
+- **Sync main into develop** runs on the built-in `GITHUB_TOKEN` and no longer reads `RELEASE_PR_TOKEN`. CI on the pull request it opens starts after one approval (**Approve workflows to run**).
+
 ### N13: scope and limits, and a clearer SQL validity message
 
 - The description changes to "Stress-test agent evals: Does your eval case still pass when the data changes?" in the README, the documentation home page, `llms.txt`, the package metadata and the command-line help.

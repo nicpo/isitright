@@ -5,8 +5,14 @@ Your booking agent already knows how to look up a reservation. During an audit, 
 Give isitright a command that starts your agent and reads the task and tool configuration from files. First [calibrate the scenario](calibrate.md). Then replace `my_scenario.py` and `my_agent.py` below with your own files and adapt the argument names to your program. This first check limits the audit to two runs.
 
 ```console
-isitright agents run --trust-code --scenario my_scenario.py:SCENARIO \
-  --agent-command "python my_agent.py --config {mcp_config} --task {task_file}" --attempts 100 --trials 1 --max-runs 2 --output-dir artifacts/connection
+isitright agents run \
+  --trust-code \
+  --scenario my_scenario.py:SCENARIO \
+  --agent-command "python my_agent.py --config {mcp_config} --task {task_file}" \
+  --attempts 100 \
+  --trials 1 \
+  --max-runs 2 \
+  --output-dir artifacts/connection
 ```
 
 Look in `artifacts/connection/runs/baseline/1/trace.jsonl` for the first tool call. If the trace is missing, read `agent.log` in the same directory. If your agent needs a model key, [pass the variable by name](#environment).

@@ -86,6 +86,6 @@ The *subject* of an audit is the agent or recording you test. Choose a built-in 
 
 ## A demo on published runs
 
-The [BrowseComp-Plus scripts](https://github.com/isitright-ai/isitright/tree/main/examples/research/browsecomp_plus) take 25 published benchmark runs (BM25 + GPT-5) and repeat each run’s searches on changed copies of the documents it saw. Search scores still use statistics from the full collection. The recorded answers stay fixed, and because the citations include IDs without quotes, isitright can check only whether the documents exist.
+The [BrowseComp-Plus scripts](https://github.com/nicpo/isitright/tree/main/examples/research/browsecomp_plus) take 25 published benchmark runs (BM25 + GPT-5) and repeat each run’s searches on changed copies of the documents it saw. Search scores still use statistics from the full collection. The recorded answers stay fixed, and because the citations include IDs without quotes, isitright can check only whether the documents exist.
 
 In 19 of those collections, isitright added a summary with a competing answer. The repeated searches returned only 10 of the summaries. That tells you what isitright’s scorer exposed. The benchmark’s scorer might rank the same documents differently, so [compare the search results](connect.md#compare-search-results) before drawing conclusions about the original agent.

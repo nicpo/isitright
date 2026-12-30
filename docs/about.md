@@ -38,7 +38,7 @@ The examples use copies of data, temporary files and simulated services. The cor
 
 ## Contributing and licence
 
-The [repository](https://github.com/isitright-ai/isitright) is licensed under MIT. See [CONTRIBUTING.md](https://github.com/isitright-ai/isitright/blob/main/CONTRIBUTING.md) for development and review instructions. If a fixture specifies what an agent should do, check the expected outcome against the policy before approving it. This matters especially for [AI-assisted drafts](onboarding/index.md#the-rules-for-llm-drafted-inputs).
+The [repository](https://github.com/nicpo/isitright) is licensed under MIT. See [CONTRIBUTING.md](https://github.com/nicpo/isitright/blob/main/CONTRIBUTING.md) for development and review instructions. If a fixture specifies what an agent should do, check the expected outcome against the policy before approving it. This matters especially for [AI-assisted drafts](onboarding/index.md#the-rules-for-llm-drafted-inputs).
 
 <span id="where-it-sits"></span>
 

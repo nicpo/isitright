@@ -48,7 +48,11 @@ In a run with the council record, `credulous` declined after removal but answere
     Run the check and compare the `remove` and `retract` entries in `out-council/cannot-judge.jsonl`. Then look for the citation failure under **Oracle messages** in `out-council/findings-cases.md`.
 
     ```console
-    isitright research check council.jsonl --task task.json --stand-in credulous --depth 1 --output out-council
+    isitright research check council.jsonl \
+      --task task.json \
+      --stand-in credulous \
+      --depth 1 \
+      --output out-council
     ```
 
 ??? note "What counts as another source?"

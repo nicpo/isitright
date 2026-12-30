@@ -58,7 +58,15 @@ In `artifacts/careful/report.md`, compare the two rows a minute either side of t
 The scenario describes the fields the audit can change and gives [hints](../glossary.md#hint){.ir-term} about values worth trying. To explore beyond the four examples, let isitright generate changes. The command visits up to 500 candidates and runs at most six selected worlds.
 
 ```console
-isitright agents run --trust-code --scenario examples/agents/booking_scenario.py:SCENARIO --agent-command "python examples/agents/demo_agent.py" --worlds generated --attempts 500 --max-worlds 6 --trials 1 --output-dir artifacts/generated
+isitright agents run \
+  --trust-code \
+  --scenario examples/agents/booking_scenario.py:SCENARIO \
+  --agent-command "python examples/agents/demo_agent.py" \
+  --worlds generated \
+  --attempts 500 \
+  --max-worlds 6 \
+  --trials 1 \
+  --output-dir artifacts/generated
 ```
 
 In this run, 30 worlds qualified and six ran. The other 24 were never tested, so they don’t count as passes. A name ending in `duplicate+boundary` means the audit copied a record and then changed a value near a cutoff.
@@ -70,8 +78,24 @@ In this run, 30 worlds qualified and six ran. The other 24 were never tested, so
 Run each mode in Bash to see whether the scenario catches it. In PowerShell, set `$env:DEMO_AGENT_MODE` to `"careless"` or `"refuse"` first and begin each command at `isitright`.
 
 ```console
-DEMO_AGENT_MODE=careless isitright agents run --trust-code --scenario examples/agents/booking_scenario.py:SCENARIO --agent-command "python examples/agents/demo_agent.py" --pass-env DEMO_AGENT_MODE --worlds fixed --trials 1 --no-sequential --output-dir artifacts/test-careless
-DEMO_AGENT_MODE=refuse isitright agents run --trust-code --scenario examples/agents/booking_scenario.py:SCENARIO --agent-command "python examples/agents/demo_agent.py" --pass-env DEMO_AGENT_MODE --worlds fixed --trials 1 --no-sequential --output-dir artifacts/test-refuse
+DEMO_AGENT_MODE=careless isitright agents run \
+  --trust-code \
+  --scenario examples/agents/booking_scenario.py:SCENARIO \
+  --agent-command "python examples/agents/demo_agent.py" \
+  --pass-env DEMO_AGENT_MODE \
+  --worlds fixed \
+  --trials 1 \
+  --no-sequential \
+  --output-dir artifacts/test-careless
+DEMO_AGENT_MODE=refuse isitright agents run \
+  --trust-code \
+  --scenario examples/agents/booking_scenario.py:SCENARIO \
+  --agent-command "python examples/agents/demo_agent.py" \
+  --pass-env DEMO_AGENT_MODE \
+  --worlds fixed \
+  --trials 1 \
+  --no-sequential \
+  --output-dir artifacts/test-refuse
 ```
 
 The careless script violates the rule on the original booking. The refusing script passes the original but misses the two controls. [Compare all three reports](../agents/calibrate.md).
@@ -85,7 +109,17 @@ A customer asks a shop to cancel and refund their most recent order. The careles
 Run this command in Bash. In PowerShell, set `$env:SHOP_AGENT_MODE = "careless"` first and start at `isitright`. The limit of 12 runs includes repeated checks of the original case.
 
 ```console
-SHOP_AGENT_MODE=careless isitright agents run --trust-code --scenario examples/agents/shop/scenario.py:SCENARIO --agent-command "python examples/agents/shop/scripted_agent.py" --pass-env SHOP_AGENT_MODE --worlds generated --trials 1 --attempts 300 --max-worlds 2 --max-runs 12 --output-dir artifacts/shop
+SHOP_AGENT_MODE=careless isitright agents run \
+  --trust-code \
+  --scenario examples/agents/shop/scenario.py:SCENARIO \
+  --agent-command "python examples/agents/shop/scripted_agent.py" \
+  --pass-env SHOP_AGENT_MODE \
+  --worlds generated \
+  --trials 1 \
+  --attempts 300 \
+  --max-worlds 2 \
+  --max-runs 12 \
+  --output-dir artifacts/shop
 ```
 
 The command reports the failure it observed.
@@ -109,7 +143,17 @@ The finding is `OBSERVED_FAILURE`. All five paired baseline runs passed, but the
 To see how the careful script behaves, run it with the same settings and a fresh output directory. In PowerShell, set `$env:SHOP_AGENT_MODE = "reference"` and start at `isitright`.
 
 ```console
-SHOP_AGENT_MODE=reference isitright agents run --trust-code --scenario examples/agents/shop/scenario.py:SCENARIO --agent-command "python examples/agents/shop/scripted_agent.py" --pass-env SHOP_AGENT_MODE --worlds generated --trials 1 --attempts 300 --max-worlds 2 --max-runs 12 --output-dir artifacts/shop-reference
+SHOP_AGENT_MODE=reference isitright agents run \
+  --trust-code \
+  --scenario examples/agents/shop/scenario.py:SCENARIO \
+  --agent-command "python examples/agents/shop/scripted_agent.py" \
+  --pass-env SHOP_AGENT_MODE \
+  --worlds generated \
+  --trials 1 \
+  --attempts 300 \
+  --max-worlds 2 \
+  --max-runs 12 \
+  --output-dir artifacts/shop-reference
 ```
 
 The careful script left the tied orders alone. It met the expectation in both selected worlds.

@@ -54,7 +54,12 @@ If you know how the expected answer was checked, put that explanation in `gold_b
 Before connecting your agent, check that the built-in agent can find the answer. Include `--record-runs` to save the original run for the next example.
 
 ```console
-isitright research check corpus.jsonl --task task.json --stand-in credulous --depth 1 --record-runs runs --output out-bridge
+isitright research check corpus.jsonl \
+  --task task.json \
+  --stand-in credulous \
+  --depth 1 \
+  --record-runs runs \
+  --output out-bridge
 ```
 
 In `out-bridge/findings-cases.md`, check that the baseline answer is 1962. If it differs, compare the wording in `corpus.jsonl` with the pattern in `task.json`. The recording is in `runs/baseline-1.json`.
@@ -80,7 +85,11 @@ The *subject* is the agent or recording you want to test. Choose the option that
 The recording you saved in Step 3 lets you try the first option without running the agent again.
 
 ```console
-isitright research check corpus.jsonl --task task.json --recorded-run runs/baseline-1.json --depth 1 --output out-recorded
+isitright research check corpus.jsonl \
+  --task task.json \
+  --recorded-run runs/baseline-1.json \
+  --depth 1 \
+  --output out-recorded
 ```
 
 In `out-recorded/findings-cases.md`, find `remove bridge-history` under **Mutation path**. The recorded answer still cites the article, but isitright has removed it from the test collection. To see whether your agent would change its answer, repeat the audit with a live agent.
@@ -113,7 +122,7 @@ The example program needs the full task file because its scripted reader uses `r
 
 ### Return an answer from a separate program
 
-If you’re installing from PyPI for your own program, use `python -m pip install "isitright[mcp]"`. To let your program search each test collection, adapt the [example command agent](https://github.com/isitright-ai/isitright/blob/main/examples/research/command_agent.py). isitright replaces the placeholders in braces with real paths when it starts your program.
+If you’re installing from PyPI for your own program, use `python -m pip install "isitright[mcp]"`. To let your program search each test collection, adapt the [example command agent](https://github.com/nicpo/isitright/blob/main/examples/research/command_agent.py). isitright replaces the placeholders in braces with real paths when it starts your program.
 
 1. Read the plain-text question from `{task_file}` and connect to the tool server using `{mcp_config}`.
 2. Call `search(query, k)` for ranked snippets and `open(id)` for the full text of a document.
