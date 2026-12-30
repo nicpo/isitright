@@ -76,22 +76,26 @@ working tree with uncommitted changes to tracked files, a release whose top chan
 `X.Y.Z.devN`, and a new development version without `--title`.
 
 Nothing is published, tagged or released without the repository owner's explicit approval.
-**Publish distributions** creates the tag and the GitHub release as well as the uploads, so the
-approval comes before it is run.
+Merging a release pull request is the approval to upload to TestPyPI. Approving the `pypi`
+environment is the approval for PyPI, the tag and the GitHub release.
 
 A release, step by step:
 
 1. **You:** check every finding that the docs, the examples and the changelog present: open its
    trace and final state and confirm that the cause is the one the text states. Fix or withdraw any
    that isn't.
-2. **Automatic:** run the workflow **Prepare release** (Actions tab, `workflow_dispatch`) with the
-   version. With `dry_run` checked (the default) it only prints the lines it would change. Without
-   it, it cuts `release/X.Y.Z` from `develop`, runs `tools/release.py X.Y.Z`, commits, pushes and
-   opens the pull request into `main`.
-3. **You:** when CI is green, merge the release pull request.
-4. **You:** run the workflow **Publish distributions** on `main` and approve the `pypi`
-   environment when asked. It publishes to TestPyPI, installs from there, publishes to PyPI and
-   creates the GitHub release and tag `vX.Y.Z`. It is never started automatically.
+2. **You:** run the workflow **Prepare release** (Actions tab, `workflow_dispatch`, from
+   `develop`) with the version. With `dry_run` checked (the default) it only prints the lines it
+   would change. Without it, it cuts `release/X.Y.Z` from `develop`, runs `tools/release.py X.Y.Z`,
+   commits, pushes and opens the pull request into `main`.
+3. **You:** open that pull request, select **Approve workflows to run**, and merge it with a merge
+   commit when CI is green. The documentation deploys from this merge.
+4. **Automatic, then you:** the merge starts **Publish distributions**. Its build job runs the
+   checks and builds the files; only when it passes are they uploaded to TestPyPI and installed
+   from there. Then approve the `pypi` environment: it publishes to PyPI and creates the GitHub
+   release and tag `vX.Y.Z`. A push to `main` publishes only a version `X.Y.Z` that has no tag, so
+   development versions and later pushes publish nothing. To retry a failed run, or to publish a
+   development version, run the workflow by hand on `main`.
 5. **You:** check the published release. In a clean environment, `pip install isitright==X.Y.Z`
    from PyPI, run `isitright --version`, and run `isitright sql check`, `sql suite` and
    `sql replay` on the inputs of the [SQL quick start](docs/get-started/sql.md). The workflow
@@ -108,14 +112,12 @@ A release, step by step:
 7. **You:** start the next version on a branch from `develop` with
    `python tools/release.py X.Y.Z.dev0 --title "..."`.
 
-What the two automatic workflows need, once (none of it is set up by the repository itself):
+What the workflows need, once (none of it is set up by the repository itself). No token secret is
+needed.
 
-- **For Prepare release (step 2): a token secret named `RELEASE_PR_TOKEN`** (Settings, Secrets and
-  variables, Actions). Pull requests opened with the default `GITHUB_TOKEN` do not start CI on their
-  own, and `main` needs green CI. Use a fine-grained personal access token limited to this
-  repository with the permissions *Contents: read and write* and *Pull requests: read and write*, or
-  a GitHub App token with the same. Without the secret the workflow stops with an error before
-  changing anything; a dry run works without it. Sync main into develop does not use it.
+- **For Prepare release (step 2): one repository setting.** *Allow GitHub Actions to create and
+  approve pull requests* (Settings, Actions, General, Workflow permissions). When it is off, the
+  branch is pushed, the run fails and its message links to the page that opens the pull request.
 - **For Sync main into develop (step 6): two repository settings.** *Allow GitHub Actions to create
   and approve pull requests* (Settings, Actions, General, Workflow permissions), so that the
   workflow can open the pull request, and *Allow auto-merge* (Settings, General, Pull Requests).
@@ -140,10 +142,10 @@ What holds for every release. **Publish distributions** enforces these:
 - It installs the version from TestPyPI and checks `isitright --version` before it publishes to
   PyPI.
 
-These are yours to check before you run it:
+These are yours to check before you merge the release pull request:
 
-- CI has passed on the commit of `main` you are publishing. The workflow's own tests cover one
-  platform and one Python version.
+- CI has passed on the pull request. Publishing starts with the merge and does not wait for CI on
+  `main`; the workflow's own tests cover one platform and one Python version.
 - The version is new on both PyPI and TestPyPI. `tools/release.py` refuses a version that has a tag,
   not one that has files on an index, and the TestPyPI upload skips a file that is already there, so
   the smoke test would install the older upload.

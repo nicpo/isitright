@@ -27,6 +27,11 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
 - `capture.py --max-money` stops on any run without a reported cost, including a failed one. A
   run that reports `money=0.0` was free.
 
+### Release automation: fewer manual steps
+
+- **Prepare release** runs on the built-in `GITHUB_TOKEN` and no longer needs `RELEASE_PR_TOKEN`. CI on the pull request it opens starts after one approval (**Approve workflows to run**).
+- **Publish distributions** also starts on a push to `main`, when the version there is `X.Y.Z` with no tag. TestPyPI still waits for the build job to pass, and PyPI for approval of the `pypi` environment.
+
 ### Release automation: the sync into develop needs no personal token
 
 - **Sync main into develop** runs on the built-in `GITHUB_TOKEN` and no longer reads `RELEASE_PR_TOKEN`. CI on the pull request it opens starts after one approval (**Approve workflows to run**).
