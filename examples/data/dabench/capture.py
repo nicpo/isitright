@@ -1,4 +1,3 @@
-# Proposed fixture: pending owner review
 """Capture recorded programs from a real agent on the selected tasks (the owner runs this).
 
 It runs the agent on each task's original data, in a separate process that sees only the
@@ -133,7 +132,12 @@ def main() -> int:
             spent += run.money or 0.0
             tokens_in += run.input_tokens
             tokens_out += run.output_tokens
-            if args.max_money is not None and run.money is None and not run.error:
+            if args.max_money is not None and run.money is None:
+                # a failed call may still have been charged: only a reported 0.0 says it was not
+                if run.error:
+                    error = redacted(run.error, args.pass_env)
+                    summary.append((task.id, number, "ERROR", error))
+                    print(summary[-1], flush=True)
                 stopped = "the agent reported no cost, so the cap cannot be enforced; stopped"
                 break
             if run.error or not run.code:
