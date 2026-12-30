@@ -53,6 +53,18 @@ The progress markers tell you what happened in each run.
 | `?` | The audit couldn’t judge the outcome. |
 | `E` | The run did not complete. |
 
+??? note "On Windows, does every run show `E`?"
+
+    Open `artifacts/careful/runs/baseline/1/agent.log`. If it says `No module named 'mcp'`, Windows started a different Python from the one in your virtual environment. This can happen even when the environment is active.
+
+    To fix it, find the full path of the right Python.
+
+    ```powershell
+    python -c "import sys; print(sys.executable)"
+    ```
+
+    Then use that path in place of `python` inside `--agent-command`, here and in the other commands on this page. For example, write `--agent-command "C:\work\.venv\Scripts\python.exe examples/agents/demo_agent.py"`. If the path contains a space, put single quotes around it, inside the double quotes.
+
 In `artifacts/careful/report.md`, compare the two rows a minute either side of the cutoff. Both say `MET` even though the agent took opposite actions.
 
 ### Generated worlds

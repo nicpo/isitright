@@ -146,7 +146,7 @@ If an initial run on changed data fails, the [paired test](../concepts/live-agen
 
 ## Long audits: resume and the run cache
 
-A frozen audit of a large table can run for hours. Two flags on `check` keep a crash or a restart from losing it:
+A frozen audit of a large table can run for hours. If it’s interrupted, you can continue from where it stopped instead of starting again. Add `--cache` when you start a long audit. If it stops before writing its report, run the same command again with `--resume`.
 
 ```console
 isitright data check tasks/177 --programs programs.jsonl --output out/177 --trust-code \
@@ -156,12 +156,40 @@ isitright data check tasks/177 --programs programs.jsonl --output out/177 --trus
     --attempts 500 --cache cache/ --resume
 ```
 
-- **Finished programs are saved** under `out/177/.resume` as each one completes. `--resume` keeps them as they were and audits only the rest. This works without `--cache`.
-- `--cache DIR` also keeps each finished host run, keyed by the hash of the code and the fingerprint of the world. The search is deterministic for a seed and a budget, so a resumed program asks for the same worlds in the same order and takes finished runs from the cache instead of running them again. Only the check that two runs on the original data agree is made again, on purpose.
-- **Results never depend on the cache.** A hit is a run already made on that exact world; a miss runs the program as usual. A cache file is tied to the host settings (timeout, memory limit, `--reuse`) and the installed packages, and starts afresh when either changes. Runs that ended in a timeout or the memory limit are not stored, because they depend on how loaded the machine was.
-- Keep the original settings when using `--resume`. These include `--seed`, `--attempts`, `--depth`, `--findings`, `--timeout`, `--memory-mb`, `--reuse` and the programs file. It refuses otherwise, and refuses a finished audit. To audit with another seed, use a new `--output` without `--resume`. The cache itself is keyed by code and world, not by seed, so a different seed may share a `--cache` directory: worlds both seeds generate come from the cache and the rest run normally. Files are removed as soon as results are saved (a program's runs when its result is saved, the gold runs when the task is done, `.resume` when the report is written), so a completed audit leaves nothing to reuse.
-- Programs that ended with an environment problem (`BASELINE_RUN`, `INTERNAL_ERROR`) are not kept, so a resumed audit tries them again. `check` has no wall-time limit.
-- For long audits, set the environment variable `PYTHONHASHSEED=0` in the shell that runs `isitright data check`, so that a restarted process generates worlds in the same order (`export PYTHONHASHSEED=0` in bash, `$env:PYTHONHASHSEED = "0"` in PowerShell). Python reads it at startup, so it cannot be set from a config file, and isitright does not read `.env` files. The programs under audit always run with it set to 0 in their own process; this is about the audit process. If the order ever differed, the cache would only miss.
+The two flags save different things.
+
+| Flag | What it saves you from repeating |
+|---|---|
+| `--resume` | Programs the audit had finished. isitright always saves these results in the output directory, so this works even if you didn’t use `--cache`. |
+| `--cache DIR` | Individual runs of the program that was in progress. Without it, that program starts again from the beginning. |
+
+A program that failed because of a problem with the environment isn’t saved, so a resumed audit tries it again. These failures appear in the report as `BASELINE_RUN` or `INTERNAL_ERROR`.
+
+### Keep the same settings
+
+To resume, use the same programs file and the same values for `--seed`, `--attempts`, `--depth`, `--findings`, `--timeout`, `--memory-mb` and `--reuse`. If any of them changed, isitright stops and tells you which. It also stops if the audit had already finished. To try another seed, start a new audit with a different `--output` directory.
+
+For an audit you may need to resume, also set `PYTHONHASHSEED` to `0` in your shell before you start it, and again before you resume. This makes Python generate the changes in the same order both times, so isitright can find the saved runs. If you forget, the results are still valid, but more runs may have to be repeated.
+
+=== "Bash"
+
+    ```bash
+    export PYTHONHASHSEED=0
+    ```
+
+=== "PowerShell"
+
+    ```powershell
+    $env:PYTHONHASHSEED = "0"
+    ```
+
+??? note "Can the cache change the results?"
+
+    No. isitright reuses a run only if the program’s code and the changed data are exactly the same. Otherwise it runs the program as usual. When you resume, it still runs the program twice on the original data to check that the answers agree.
+
+    The cache starts afresh if you change the time limit, the memory limit, `--reuse` or the installed packages. It never stores a run that reached the time or memory limit, because that can depend on how busy the computer was.
+
+    isitright deletes saved runs once it no longer needs them. After an audit finishes, there is nothing left to reuse.
 
 ## Agent adapters
 
