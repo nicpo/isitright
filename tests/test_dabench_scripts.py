@@ -140,6 +140,7 @@ def test_a_failed_call_of_unknown_cost_stops_a_capped_capture(
 
     make_task(tmp_path / "tasks" / "orders")
     capture = _capture_module()
+    monkeypatch.setenv("PYTHONPATH", str(ROOT))  # named by --pass-env, so it has to be set
     failed = AgentRun("", None, money=reported, error="the connection dropped")
     priced = replace(failed, code="print(1)\n", answer="1", money=0.1, error=None)
     agent = _Scripted([failed, priced])
