@@ -7,6 +7,26 @@ Versions before 1.0 may break the API, the CLI and the report schema.
 
 Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by package.
 
+### SQL: an exported case keeps the engine version
+
+- `sql export` records the engine version of the report in each case, and `rerun_eval_case`
+  compares it with the engine it runs on. Before, `recorded_engine_version` was `None`, so
+  `version_matches` was `False` even on the same engine. A case exported earlier holds no
+  version and still reports `False`; export it again from its report.
+
+### DABench example: stricter gold acceptance, a program check, the cost cap
+
+- `accept_gold.py` requires counts to be equal and rounded measurements to be within half a unit
+  in the last place of the precision the question states (else the label's). It compares every
+  value for a name, and allows copies of known values only where a label lists each value once.
+  Before, it allowed a whole unit, so a count off by one passed, ignored values after the first,
+  and accepted new values beside the label's. Each label needs a different value: one value inside
+  two overlapping tolerances does not cover both.
+- `write_programs.py <out> <tasks dir>` runs each correct stand-in program next to its task's gold
+  on the original data and writes nothing if one differs. `programs.py` had said this was done.
+- `capture.py --max-money` stops on any run without a reported cost, including a failed one. A
+  run that reports `money=0.0` was free.
+
 ### Release automation: the sync into develop needs no personal token
 
 - **Sync main into develop** runs on the built-in `GITHUB_TOKEN` and no longer reads `RELEASE_PR_TOKEN`. CI on the pull request it opens starts after one approval (**Approve workflows to run**).

@@ -378,6 +378,7 @@ def export_eval_cases(report: CaseReport) -> list[EvalCase]:
                 "engine": artifact.host["engine"],
                 "dialect": artifact.host.get("dialect"),
                 "schema_ddl": artifact.host["schema_ddl"],
+                "engine_version": artifact.host["engine_version"],
                 "state_rows": artifact.world["rows"],
                 "question": artifact.inputs.get("question"),
                 "reference_sql": artifact.inputs["reference_sql"],
@@ -408,6 +409,8 @@ def rerun_eval_case(case: EvalCase) -> dict[str, Any]:
             "engine": case.payload["engine"],
             "dialect": case.payload.get("dialect"),
             "schema_ddl": case.payload["schema_ddl"],
+            # absent from a case exported before it was recorded
+            "engine_version": case.payload.get("engine_version"),
         },
         inputs={
             k: case.payload.get(k)
