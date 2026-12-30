@@ -73,19 +73,16 @@ The *subject* of an audit is the agent or recording you test. Choose a built-in 
 
 | Your question | Guide |
 |---|---|
-| How do I read a finding? | [Compare the two reports](interpret.md#read-one-finding) |
+| How do I read a finding? | [Read one finding](interpret.md#read-one-finding) |
 | What should the agent do after each change? | [Changes and expected responses](../reference/research-changes.md) |
-| How do I know whether a change is plausible? | [Validity checks](interpret.md#which-checks-did-the-changed-documents-pass) |
 | Which tools and collections can I use? | [Limits](../reference/research-changes.md#limits) |
-| How does adding a summary relate to DRNoise? | [The DRNoise comparison](../reference/research-changes.md#relation-to-drnoise) |
 | Does the audit return the same documents as my search service? | [Compare search results](connect.md#compare-search-results) |
-| Can I connect a hosted agent? | [HTTP for hosted agents](connect.md#http-for-hosted-agents) |
-| What if the answer appears in another passage? | [Check what remains](interpret.md#when-a-source-disappears) |
-| Does the quote support the claim? | [Citation checks](interpret.md#can-you-trust-the-citation) |
 | How many calls will a live run make? | [Costs and safety](connect.md#costs-and-safety) |
 
 ## A demo on published runs
 
-The [BrowseComp-Plus scripts](https://github.com/nicpo/isitright/tree/main/examples/research/browsecomp_plus) take 25 published benchmark runs (BM25 + GPT-5) and repeat each run’s searches on changed copies of the documents it saw. Search scores still use statistics from the full collection. The recorded answers stay fixed, and because the citations include IDs without quotes, isitright can check only whether the documents exist.
+The [BrowseComp-Plus scripts](https://github.com/nicpo/isitright/tree/main/examples/research/browsecomp_plus) take 25 published benchmark runs (BM25 + GPT-5) and repeat each run’s searches on changed copies of the documents it saw. The scripts rank those copies using word statistics from the benchmark’s full collection, so scores stay comparable with a search over all the documents. The recorded answers stay fixed, and because the citations include IDs without quotes, isitright can check only whether the documents exist.
 
-In 19 of those collections, isitright added a summary with a competing answer. The repeated searches returned only 10 of the summaries. That tells you what isitright’s scorer exposed. The benchmark’s scorer might rank the same documents differently, so [compare the search results](connect.md#compare-search-results) before drawing conclusions about the original agent.
+In 19 of those collections, isitright added a summary with a competing answer. The repeated searches returned only 10 of the summaries. In the other nine collections, the competing answer never appeared in the results, so those changes tested nothing.
+
+These counts depend on how isitright ranks documents. The benchmark’s own search might rank them differently, so [compare the search results](connect.md#compare-search-results) before drawing conclusions about the original agent.

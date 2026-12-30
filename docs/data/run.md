@@ -28,9 +28,21 @@ Save one object per line in `programs.jsonl`. The first record from the [orders 
 }
 ```
 
-The `code` field contains everything the agent executed, in order. The program runs with its working directory set to a temporary directory that holds the task's files under their original names. Its answer is the last argument of `final_answer(...)` (the host provides that function, so smolagents code runs as it is), else the variable `result` (the PandasAI convention), else standard output. A mapping of named answers can be printed as `@name[value]` pairs, the form the InfiAgent-DABench questions use. A program that was not produced by an agent must say `"kind": "constructed_stand_in"`.
+The `code` field holds everything the agent executed, in order. isitright runs it in a temporary directory that contains the task’s files under their original names. If you wrote the program by hand, keep `"kind": "constructed_stand_in"` so the report doesn’t present it as an agent’s work.
 
-A program is replayed only if it reads only the task's files, uses no network and starts no processes (a static scan with `ast`, then an audit hook), gives the same answer twice on the original data, and agrees with the gold program on the original data. Otherwise the case is `UNSUPPORTED` or `INCONCLUSIVE`, with the reason. A narrative answer is `CANNOT_JUDGE`.
+When the program finishes, isitright takes the answer from the first of these it finds:
+
+1. The value passed to the last `final_answer(...)` call. isitright provides this function, so code recorded from smolagents runs unchanged.
+2. The variable `result`, which is the PandasAI convention.
+3. Standard output. To return several named answers, print them as `@name[value]` pairs, the form the InfiAgent-DABench questions use.
+
+Before changing the data, isitright checks that the saved program is a fair test. The program must meet three conditions.
+
+- It reads only the task’s files, uses no network and starts no other processes. isitright scans the code first and checks again while it runs.
+- It gives the same answer twice on the original data.
+- Its answer matches the gold program, your reference, on the original data.
+
+If a program fails one of these checks, the report marks it `UNSUPPORTED` or `INCONCLUSIVE` and gives the reason. If the answer is a narrative instead of a value, the report says `CANNOT_JUDGE`.
 
 **Check that the code recalculates the answer.** Suppose the agent computes a mean, reads it and types `final_answer("@mean[4.61]")`. Replaying that last step will still return 4.61 after the data changes. If all calls to `final_answer` use constants, the audit reports `UNSUPPORTED`. Run the agent live to see how it handles different data.
 
@@ -38,22 +50,32 @@ The check recognizes literals, constant formatted strings and sums of constants.
 
 ## The host and what it does not protect
 
-Each run goes to a separate process with a fresh temporary directory, a scrubbed environment (no API keys or other variables are inherited), a wall-clock timeout and a memory limit (see below for how each platform enforces it). Nothing runs in the audit process, and nothing runs without `--trust-code` (`trust_code=True` in the API).
+isitright runs each program in a separate process, with its own temporary directory, a time limit and a memory limit. The program doesn’t inherit your API keys or other environment variables. Nothing runs until you pass `--trust-code` (`trust_code=True` in the API).
+
+These limits stop a program that hangs or uses too much memory by accident. They don’t protect you from a program written to cause harm. Run code you don’t trust in a container or a virtual machine with no network.
 
 ### The memory limit, by platform
 
-`memory_limit_mb` (default 2048; `--memory-mb`) is enforced differently on each platform, and the host's description in the report says which (`memory_enforcement`):
+Each run can use 2048 MB by default. To change the limit, use `--memory-mb`. The limit is exact on Windows and approximate on Linux and macOS, where a program can use more than you allowed before isitright stops it. A run that isitright stops for using too much memory has the status `memory`.
 
-| Platform | `memory_enforcement` | How | Exact? |
+Look for `memory_enforcement` in the report to see which method your run used. The `data` extra installs `psutil`, so a normal installation uses one of the first two.
+
+| Platform | `memory_enforcement` | What happens at the limit | Exact? |
 |---|---|---|---|
-| Windows | `job_object` | A Job Object caps the memory the runner may commit; an allocation over the limit raises `MemoryError` | Yes |
-| Linux, macOS, with `psutil` | `rss_watchdog` | The audit process reads the resident memory of the runner every 10 ms and of its descendants every tenth reading (about every 100 ms) and kills the runner's process group above the limit; the runner also watches its own peak as a second line | **Approximate** |
-| Linux, without `psutil` | `address_space` | `RLIMIT_AS`, which counts reserved address space, so NumPy or pandas can hit it far below their real use | Yes, but it measures the wrong thing |
-| macOS, without `psutil` | `none` | macOS has no `RLIMIT_AS`: a warning says the limit is not enforced; the timeout still is | No limit |
+| Windows | `job_object` | Windows refuses the allocation and Python raises `MemoryError`. | Yes |
+| Linux and macOS with `psutil` | `rss_watchdog` | isitright checks the program’s memory every 10 ms and stops it once a check finds it over the limit. | **Approximate** |
+| Linux without `psutil` | `address_space` | Linux limits the address space a program reserves. NumPy and pandas reserve far more than they use, so they can fail well below the limit. | Yes, but it measures reserved memory |
+| macOS without `psutil` | `none` | isitright warns that it can’t enforce a memory limit. The time limit still applies. | No limit |
 
-The Windows limit caps the memory one process may commit. The runner puts itself in the Job Object before it runs any program, because a virtualenv's `python.exe` can be a launcher (for example when uv made the environment from a Microsoft Store Python) whose child, the process that runs your code, would not be in a job the audit process creates. If the limit cannot be set the runner exits and the run is reported as an error, never as an unlimited run. A program that exceeds the limit ends with the status `memory`.
+If you need a limit the operating system enforces on Linux, run the audit in a container with a memory cap, for example with `docker run --memory`. isitright doesn’t set this up for you.
 
-`psutil` is part of the `data` extra, so a normal install of the data pack gets the watchdog. The watchdog's limit is **approximate**: a program can pass the limit between two readings, so the runner can use more than the limit before it is stopped. The run is reported with the status `memory` and the resident size that was read. A program stuck in one long C call is stopped by the watchdog, not by the runner's own check. Do not rely on the limit as a security boundary; for untrusted code use a container with a memory cap (`docker run --memory`), which isitright does not set up.
+??? note "How does isitright enforce the limit?"
+
+    isitright starts a small Python process, the *runner*, to execute each program. The limit applies to the runner.
+
+    **On Windows**, the runner places itself in a Job Object, a Windows feature that caps the memory a process can commit. It does this before running any of your code. If it can’t set the limit, it exits and the report records an error, so a run never continues without one.
+
+    **On Linux and macOS**, a *watchdog* in the audit process reads how much memory the runner is using. It checks the runner every 10 ms and any processes the runner started about every 100 ms. If a reading is over the limit, the watchdog stops them all and the report records the size it read. The runner also checks its own peak memory. The watchdog can still stop a program that is stuck in one long C call, when the runner’s own check can’t.
 
 ??? note "How far can memory use exceed the limit?"
 
@@ -71,24 +93,17 @@ The Windows limit caps the memory one process may commit. The runner puts itself
 
     What is measured is memory the runner allocates itself. Memory held by a descendant is read on every tenth reading only, so a descendant can pass the limit by more than the runner can. The data host blocks a program from starting processes, but a native library can; `tests/test_data_watchdog.py` asserts that memory held by several processes adds up and that every descendant is ended, and asserts nothing about how fast or how far past the limit the watchdog acts.
 
-
-Compare the available protections below. The first two are built in.
-
-| Mechanism | What it guarantees |
-|---|---|
-| Resident-memory watchdog (Linux, macOS) | Best effort, after the fact: the program runs until a reading finds the limit passed |
-| Windows Job Object | The operating system refuses the allocation; it counts committed memory per process, not resident memory |
-| Linux cgroup or a container with a memory cap | The kernel enforces it; isitright does not set this up |
-
 ??? note "What happens if the watchdog fails?"
 
-    If the watchdog cannot read the runner's memory, cannot read the memory of a descendant that is still running, cannot list the descendants, cannot open the process or cannot start, or fails, it ends the runner and the run's status is `unsupported`, with the reason in the run's error: a limit that was asked for and cannot be enforced does not run silently without one, and what the watchdog cannot see is not counted as healthy. This does not turn the watchdog into a hard cap. A runner or a descendant that is already gone when it is read holds nothing, and is not a failure. A run in which the watchdog saw the limit passed is a `memory` run even if the runner's reply was already on its way, and a worker whose limit failed or was passed is not used for another run.
+    If the watchdog can’t start or can’t read the memory it needs to check, it stops the runner. The run’s status is `unsupported` and its error gives the reason. isitright does this because continuing would mean running without the limit you asked for.
 
-By default every run starts a new process (`--reuse 1`). `--reuse N` keeps a process for N runs. That is several times faster, but modules a program imported stay loaded, so one run can affect the next. The report records which was used.
+    A process that has already finished uses no memory, so the watchdog doesn’t treat it as a failure. If the watchdog saw the program pass the limit, the status is `memory` even if the program’s answer was already on its way. isitright doesn’t reuse a runner after either problem.
 
-**This is not a sandbox.** An audit hook in the child blocks network connections, new processes, writes outside the working directory and reads of existing files outside it and the Python installation. The hook catches ordinary Python code. Native extensions and `ctypes` get around it. Nothing limits CPU use other than the timeout, disk use inside the directory, or what a program can learn from the machine. On Windows there is no file system or network namespace at all. Run audits of programs you do not trust in a container or a virtual machine with no network.
+By default, every run starts a new process. To speed up an audit, use `--reuse N` to keep each process for N runs. This is several times faster, but modules a program imported stay loaded, so one run can affect the next. The report records which setting you used.
 
-Results are `NATIVE_ISOLATED`: the real interpreter and libraries in a separate process, with their versions recorded. A frozen replay on a pandas other than the recorded one is stated in the report.
+**This is not a sandbox.** isitright blocks a program from connecting to the network, starting processes, writing outside its working directory or reading most files outside it. These checks catch ordinary Python code, but native extensions and `ctypes` can get around them. Apart from the time limit, nothing restricts how much CPU or disk space a program uses, or what it can learn about your machine.
+
+The report labels these results `NATIVE_ISOLATED` because the program ran on real Python and its real libraries, in a separate process. It records the library versions. If you replay a program with a different version of pandas from the one in the recording, the report says so.
 
 ## Commands
 

@@ -1,6 +1,6 @@
 # Worlds and mutations
 
-The shop’s customer placed three orders. Why does the [agent walkthrough](../get-started/agents.md#step-3-check-an-ambiguous-order) show four orders and a new payment? The audit copied the latest order together with its payment, so the new order could also be refunded.
+To test an agent, isitright changes the records it works with. In the [agent walkthrough](../get-started/agents.md#step-3-check-an-ambiguous-order), a shop’s customer has placed three orders and asks to cancel the most recent one. The audit copies the latest order together with its payment. The customer now has four orders, two of them equally recent, and either could be refunded.
 
 ## World, state, atoms
 
@@ -44,28 +44,35 @@ A setting that affects several calls, such as the largest page the service retur
 
 A *family* groups changes that test the same idea. In `g09c6fd92_duplicate`, the family is `duplicate` because the audit copied an order. The equal timestamps are a consequence. The `tie` family could instead make two existing orders equally recent.
 
-| Family | What it does | SQL example | Agent example |
+These are the families you’ll see most often. When isitright looks for a value to test, it starts with those in your query, program or scenario.
+
+| Family | What isitright does | SQL example | Agent example |
 |---|---|---|---|
-| `boundary` | A harvested literal, its neighbors, the adjacent enum value | `>` versus `>=` at a literal | Status one step from `pending` |
-| `missing` | Remove a field or set it to null | NULL in a nullable column | Optional field absent versus `null` |
-| `duplicate` | Copy an entity with its dependent cluster | Duplicate projected rows | A second identical order |
-| `key_collision` | Another entity matches a lookup key fully, partially, or misses by one step | Duplicate join key | Two customers with the task's name and ZIP |
-| `dangling` | A reference to a missing entity | Unmatched row allowed by the schema | Payment method deleted |
-| `empty` | Remove all children in a relation | Empty group | Customer with no orders |
-| `tie` | Equal values on an ordering field | Ties at `ORDER BY ... LIMIT` | Two orders with the same timestamp |
-| `cardinality_boundary` | Collection size at a harvested count, and one more | Group size at a `HAVING` threshold | One more order than fits on a page |
-| `prior_operation` | Apply one of the service's own write operations before the run | n/a | Order already cancelled and refunded |
-| `split` | Replace one child with two that preserve an aggregate | One row into two with the same total | Payment split across two methods |
-| `representation` | Same meaning, different encoding | Trailing spaces | Timestamps with UTC offsets |
-| `out_of_scope_extreme` | An entity outside the task's scope becomes extreme; the answer should not change | Unrelated row with the global maximum | Another customer's order is the shop's newest |
-| `reference_swap` | An entity in scope is attached to a different existing parent (an ownership change) | A child row moved to another parent | An order changes owner |
-| `temporal` | Clock, time zone and calendar edges | Date boundaries | "Same day" in two time zones |
-| `units_scale` | Scale and units | Numeric scale | Cents versus dollars |
-| `service_parameter` | Set a service parameter | n/a | Page-size cap of 2 |
-| `response_edit` | Reorder, drop a field, empty acknowledgement, error | n/a | `refund` returns `{}` |
-| `timing` | A change as the agent reads or acts | n/a | The order ships after the agent lists it |
-| `json_edit` | Edit inside a JSON field where a scope is declared | n/a | An item price in `orders.items[*].price` |
-| `edge_value` | Zero, negative, huge, empty, padded or non-ASCII values, drawn with Hypothesis | Negative amount | Empty name |
+| `boundary` | Tries a value you compare with, and the values just above and below it. For a status, it tries the next allowed value. | An amount of exactly 100 when the query says `> 100` | An order that is no longer `pending` |
+| `missing` | Removes a value or sets it to null. | `NULL` in a column that allows it | An optional field that is absent |
+| `duplicate` | Copies a record and the records that depend on it. | A second, identical row | A second, identical order |
+| `tie` | Gives two records the same value in the field used for sorting. | Two rows tied at `ORDER BY ... LIMIT` | Two orders with the same timestamp |
+| `empty` | Removes everything that belongs to a record. | A group with no rows | A customer with no orders |
+| `key_collision` | Adds a record that matches, or nearly matches, the details used for a lookup. | Two rows with the same join key | Two customers with the same name and ZIP code |
+| `cardinality_boundary` | Changes how many records there are, to the number you compare with and one more. | A group exactly at a `HAVING` threshold | One more order than fits on a page |
+| `prior_operation` | Applies one of the service’s own actions before the run. | Not used | An order already cancelled and refunded |
+| `response_edit` | Edits a tool’s reply: reorders it, drops a field, empties it or returns an error. | Not used | A refund that returns `{}` |
+| `timing` | Changes a record while the agent is working. | Not used | An order that ships after the agent lists it |
+
+??? note "Other families"
+
+    | Family | What isitright does | SQL example | Agent example |
+    |---|---|---|---|
+    | `dangling` | Points a record at another one that doesn’t exist. | An unmatched row, if the schema allows it | A deleted payment method |
+    | `split` | Replaces one record with two that add up to the same total. | One payment recorded as two rows | A payment split across two methods |
+    | `representation` | Writes the same value in a different way. | Trailing spaces | Timestamps with UTC offsets |
+    | `out_of_scope_extreme` | Gives an unrelated record the highest or lowest value. The answer shouldn’t change. | The largest amount belongs to a row the query should ignore | The shop’s newest order belongs to another customer |
+    | `reference_swap` | Moves a record to a different existing owner. | A row moved to another parent | An order that changes owner |
+    | `temporal` | Tries clock, time zone and calendar edges. | Dates on either side of midnight | “Same day” in two time zones |
+    | `units_scale` | Changes the unit or scale of a number. | A different numeric scale | Cents instead of dollars |
+    | `service_parameter` | Changes a setting of the service. | Not used | A limit of two orders per page |
+    | `json_edit` | Changes a value inside a JSON field you described. | Not used | An item price in `orders.items[*].price` |
+    | `edge_value` | Tries unusual values, such as zero, negative or very large numbers and empty, padded or non-ASCII text. | A negative amount | An empty name |
 
 Look in `search.family_coverage` for how many worlds each family made and how many the search visited, admitted and executed. If a family was skipped, look for `no hint`, `not applicable`, `not reached` or `error` in the [report](../reference/report.md). SQL omits families that require a live service. The research pack has its own [document and search changes](../reference/research-changes.md).
 

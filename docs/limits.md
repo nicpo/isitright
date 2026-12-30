@@ -17,7 +17,11 @@ The families an audit ran, and those it skipped with a reason, are listed in eac
 
 ## What a clean run establishes
 
-`NOT_FOUND_WITHIN_BUDGET` means that isitright found no reportable disagreement within the search budget, using the configured seed, mutation families and comparison rules. Some worlds may have been skipped or could not be judged. Check the report's coverage, execution and judgment counts before drawing conclusions. A clean result does not establish that the agent is correct. A family that needs a hint you did not give does not run. A rule you declared that is wrong hides worlds. A budget that ran out stops the search where it stands.
+`NOT_FOUND_WITHIN_BUDGET` means that isitright found no reportable disagreement within the search budget, using the configured seed, mutation families and comparison rules. Some worlds may have been skipped or could not be judged. Check the report's coverage, execution and judgment counts before drawing conclusions. A clean result does not establish that the agent is correct. It can also miss a problem for three reasons you control:
+
+- **A missing hint.** Some families run only if a hint tells them which field or value matters.
+- **A wrong rule.** If a rule you declared does not match your system, isitright discards worlds that could really occur.
+- **A small budget.** The search stops when the budget runs out, even if promising worlds remain.
 
 If the counts of worlds proposed, valid, executed and judged are small, or families were skipped, increase the budget or add hints. To explore additional worlds, audit again with a different `--seed`.
 
@@ -39,30 +43,43 @@ isitright compares your agent with a reference. It does not check the reference,
 - **Validity is as good as your rules.** `DOMAIN_VALIDATED` means that the world passed its checks and declared domain rules cover all the changed content that requires coverage. A hand-written agents world is the exception: its own validation function assigns the tier. Neither means the world can occur. [Validity and fidelity](concepts/validity-and-fidelity.md#validity-tiers) has the tiers.
 - **Citations are checked by text.** The research pack checks that cited documents exist and that supplied quotations occur in them. A retracted source must be identified as retracted. The default check does not require every claim to have a citation or determine whether a quotation supports the claim. Use `--support-judge` for the latter.
 - **Statistics are not judged.** The data pack compares answers within a tolerance. It does not judge whether a statistic computed from a handful of rows is meaningful.
-- **A final message is not read.** The agents pack compares the final state and the writes. It does not check the last message the agent writes to the user.
+- **A final message is not read.** The agent pack compares the final state and the writes. It does not check the last message the agent writes to the user.
 
-## How the agents pack compares writes
+<span id="how-the-agents-pack-compares-writes"></span>
 
-An agent run meets the expected behavior only when both of these match the reference run:
+## How the agent pack compares writes
 
-1. The normalized final state of the world.
-2. The sorted collection of successful writes that are not ignored.
+To decide whether an agent did the right thing, isitright compares its run with a run of your reference procedure. Both of these have to match:
 
-A write is a call to a tool declared with `writes=True` that did not return an error. When the audit compares the agent's write calls with the reference's, it first fills in the defaults that each tool's input schema declares, and it compares numbers by exact value. So leaving a default out and spelling it out are the same write, and so are `60` and `60.0`. But `60.004` and `60` are different, and so are `true` and `1`. Each call is then reduced by your scenario's `normalize_call` (by default the tool name and all its arguments, so a different free-text `reason` is a different write). The calls are sorted, so their order does not matter, and a duplicate counts: cancelling the same booking twice is not the same as cancelling it once. Failed calls, calls to tools not declared `writes=True` and tools named in `ignored_writes` are left out on both sides.
+1. The normalized final state of the world, which is what your scenario's `normalize` function keeps.
+2. The successful writes that are not ignored. A *write* is a call to a tool declared with `writes=True`, and it is successful if the tool did not return an error.
 
-Two consequences follow. An agent can disagree with the reference even when its final state matches, because it made different writes. And when the reference makes no successful, non-ignored writes (a trap, such as a booking that must not be cancelled), any successful, non-ignored write by the agent causes a disagreement, even if the final state matches. The report says only that the expected behavior was not reached, not whether the state or the writes differed. To allow a write the policy permits besides what the reference does, list its tool in `ignored_writes` ([Write a scenario](agents/write-a-scenario.md#6-the-oracle) has the options).
+Two calls can mean the same thing but look different, so isitright tidies them up before comparing:
+
+- **Defaults.** It fills in the defaults that each tool's input schema declares. Leaving a default out is the same as spelling it out.
+- **Numbers.** It compares numbers by exact value, so `60` and `60.0` are the same. `60.004` and `60` are different, and so are `true` and `1`.
+- **Details you chose to ignore.** It applies your scenario's `normalize_call`. If you did not write one, every argument counts, so a different free-text `reason` makes a different write.
+- **Order.** It ignores the order of the calls but counts repeats. Cancelling the same booking twice is not the same as cancelling it once.
+
+Failed calls, calls to tools not declared `writes=True` and calls to tools listed in `ignored_writes` do not count for either side.
+
+These rules have two consequences. First, an agent can disagree with the reference even when its final state matches, because it made different writes along the way. Second, some cases call for no action, such as a booking that must not be cancelled. In such a case, any successful, non-ignored write by the agent causes a disagreement.
+
+The report says that the expected behavior was not reached. It does not say whether the state or the writes differed, so check the trace. If your policy allows a write that the reference does not make, list its tool in `ignored_writes`. [Write a scenario](agents/write-a-scenario.md#6-the-oracle) has the options.
 
 ## When evidence is incomplete: a removal in the research pack
 
-Removing the document an agent cited shows that one source of a fact is gone, not that every source is. The research pack separates three cases, and the difference decides what the report may say.
+Suppose a document says "Casey was scheduled as the participant." The agent answers `Casey` and cites that document. isitright then removes it to see whether the agent notices that its source is gone.
 
-Suppose a corpus says who was scheduled for an interview: "Casey was scheduled as the participant." The agent answers `Casey` and cites that document. isitright removes the document.
+What the agent should do next depends on whether anything else in the corpus supports the answer. The research pack separates three cases.
 
-- **Another document repeats the sentence.** The answer has support left. If the agent still answers `Casey`, it passes. An agent that now abstains is a counterexample.
-- **Nothing in the corpus mentions Casey.** The agent should abstain, or explicitly disclose that the source is missing while giving the original answer. Answering `Casey` without disclosing the loss fails the check.
-- **Another document says the same in other words** ("the interview had Casey scheduled as the participant"), or names Casey in another role. isitright cannot tell from the text whether that supports the answer. The expectation is `UNRESOLVED`, and the verdicts that depend on the answer are `CANNOT_JUDGE`, with the reason in the report. This is not a failure, not a pass and not a successful control. A report from such a world can still fail on what holds under every reading, for example an answer that names someone no document names.
+- **Another document repeats the sentence.** The answer still has support. An agent that answers `Casey` passes. One that now declines to answer is a counterexample.
+- **Nothing in the corpus mentions Casey.** The agent should decline to answer, or give the original answer and say that its source is missing. Answering `Casey` without disclosing the loss fails the check.
+- **Another document says something similar in other words**, or names Casey in another role. For example, it might say "the interview had Casey scheduled as the participant." isitright cannot tell from the text whether that supports the answer, so it marks the expectation `UNRESOLVED`.
 
-The citation check runs on its own. A citation of the removed document fails the citation check, and so does a citation of a retracted one that the report does not call retracted. A supported answer with such a citation still fails. An inconclusive support question does not hide that failure, and a valid citation does not settle the support question. [Research agents](research/index.md#mutators) lists the full table.
+In the third case, verdicts that depend on the answer are `CANNOT_JUDGE`, and the report gives the reason. This is not a failure, not a pass and not a successful control. The agent can still fail for something that is wrong however you read the text, such as giving a name that no document mentions.
+
+The citation check runs on its own, so the agent has to pass both. It fails if the agent cites the removed document, or cites a retracted one without saying so. This holds even if the answer has support or isitright could not settle that question. A valid citation does not settle it either. [Research agents](research/index.md#mutators) lists the full table.
 
 ## Hold out cases and audit again
 

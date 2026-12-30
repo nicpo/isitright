@@ -1,8 +1,8 @@
 # Calibrate a scenario
 
-Would your test catch an airline assistant that refuses every cancellation? It might pass every time if you only give it bookings that are too old to cancel. *Calibration* checks that your scenario can distinguish correct decisions from predictable mistakes.
+An airline assistant that refuses every cancellation will pass your test every time if you only give it bookings that are too old to cancel. *Calibration* checks that your scenario can distinguish correct decisions from predictable mistakes.
 
-Use the [booking walkthrough](../get-started/agents.md) to run the careful script first. Then try the two scripts below in the same environment. You’ll get three reports to compare before paying for a model call.
+Use the [booking walkthrough](../get-started/agents.md) to run the careful script first. Then try the two scripts below in the same environment. Each run covers the same four versions of the booking records, called [worlds](../glossary.md#world){.ir-term}. You’ll get three reports to compare before paying for a model call.
 
 ## Step 1. Try an unauthorized cancellation
 
@@ -42,7 +42,7 @@ The two `N` markers mean the agent missed a required action. In one case the boo
 
 ## Step 3. Compare the reports
 
-In each output directory, find **Divergence** and **Controls** in `report.md`. A [control](../glossary.md#control){.ir-term} is a case that requires action here. An agent can pass both controls and still cancel bookings it should keep.
+In each output directory, find **Divergence** and **Controls** in `report.md`. For a tool-using agent, a [control](../glossary.md#control){.ir-term} is a case that requires an action. An agent can pass both controls and still cancel bookings it should keep.
 
 | Directory under `artifacts/` | Divergence | Controls |
 |---|---|---|

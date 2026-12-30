@@ -1,8 +1,8 @@
 # Live agents
 
-In all six attempts, the shop agent cancelled an order when it should have left both orders alone. Why does the report stop short of saying the change made the agent more likely to fail?
+A customer asks a shop to cancel their most recent order, but two orders have the same timestamp. The scenario says to cancel neither. In all six attempts, the agent cancelled one of them. The report still doesn’t say that the change made the agent more likely to fail.
 
-A live agent can take different actions on the same records. To tell whether a change makes mistakes more frequent, isitright compares fresh runs on the changed records with fresh runs on the original ones.
+That’s because a live agent can take different actions on the same records, so a few failures may not mean much on their own. To tell whether a change makes mistakes more frequent, isitright compares fresh runs on the changed records with fresh runs on the original ones.
 
 ## Observed failure versus rate claim
 
@@ -58,12 +58,14 @@ By default, `--ranking diverse` groups worlds by the kinds of changes, what they
 
 The search can stop after a stretch of worlds adds neither a finding nor a previously unseen feature. The default stretch is the larger of 30 and 10% of the ranked worlds. With 1,000 worlds that’s 100, so the default `--max-worlds` cap of 50 for tool-using agents can stop the audit first.
 
-The 10% share is a heuristic. Its usefulness is not established outside the shop. Read the results below as run savings against the findings kept. They were measured on the shop scenario with two scripted agents whose mistakes were rare; with 600 worlds, 10% also kept all 7 findings.
+The 10% share is a heuristic. Its usefulness is not established outside the shop. We measured it there with two scripted agents that rarely make mistakes. When you read the results, weigh the run savings against the findings kept.
 
 | Stopping rule | Worlds run out of 6,000 | Distinct findings kept |
 |---|---:|---:|
 | 30 consecutive worlds with nothing new | 288 | 5 of 21 |
 | 10% of the ranked worlds | 4,789 | 21 of 21 |
+
+With 6,000 worlds, stopping after 30 quiet ones saved most of the runs but missed 16 of the 21 findings. In a smaller test with 600 worlds, the 10% rule also kept every finding, 7 of 7.
 
 To choose limits for your agent, [compare stopping rules on a saved report](../guides/tune-live-audits.md#compare-stopping-rules). The comparison uses only the worlds your agent actually ran.
 
@@ -91,7 +93,7 @@ A *sequential test* checks the evidence after each fresh pair. If only the chang
 
     The 95% Wilson interval describes the observed proportion among judged runs. The test makes a separate decision for each world. With no real effect, the nominal upper bound on the expected number of false rate claims is the number of worlds tested multiplied by 0.05. The `multiplicity` record reports this bound. There’s no adjustment across worlds.
 
-With `--no-sequential`, the tool audit stops at the initial runs on each world. It can report observed failures but can’t establish a rate increase.
+With `--no-sequential`, the agent audit stops at the initial runs on each world. It can report observed failures but can’t establish a rate increase.
 
 ## Minimization through noise
 
@@ -99,6 +101,6 @@ Removing a change can appear to fix an intermittent mistake by chance. With `--m
 
 ## Budgets
 
-Set `--max-runs` to include the initial baseline, changed runs and fresh pairs. In the tool pack, four initial trials followed by 20 complete pairs use 44 runs for one changed world, in addition to the initial baseline. Minimization can add more.
+Set `--max-runs` to include the initial baseline, changed runs and fresh pairs. In the agent pack, four initial trials followed by 20 complete pairs use 44 runs for one changed world, in addition to the initial baseline. Minimization can add more.
 
 Use `--max-seconds` to limit time and `--max-money` when your agent [reports costs](../agents/run-your-agent.md#reporting-the-stack-and-the-cost). The audit checks the budget between calls, so the final call can take spending over the limit. Read `search.budget.runs` to see what stopped the audit. [Run an audit](../agents/run-an-audit.md) lists the controls you can set.

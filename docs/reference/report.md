@@ -94,7 +94,7 @@ A case with findings is `OBSERVED_FAILURE` when all its findings have that grade
 
 ??? note "Ranking and validity summaries"
 
-    The tool pack reports the tiers shared across searched worlds. Research uses the first finding’s validity, or the corpus’s validity when there is no finding. Both packs include `validity_summary` with `worlds_run` and `findings` grouped as `domain_validated`, `structural_only` and `other`, plus `findings_undeclared_fault`.
+    The agent pack reports the tiers shared across searched worlds. Research uses the first finding’s validity, or the corpus’s validity when there is no finding. Both packs include `validity_summary` with `worlds_run` and `findings` grouped as `domain_validated`, `structural_only` and `other`, plus `findings_undeclared_fault`.
 
     Case ranking uses the strongest finding. Counterexamples come first, in order of domain validation, structural validation and other evidence. Observations follow, then inconclusive or unsupported cases, then cases with no finding within budget. Ties retain their order. The [CI policy](../guides/ci.md) checks individual findings.
 
@@ -218,7 +218,7 @@ By default `sql check` writes `case_report.json` and `case_report.md`. A counter
 
 ## Agent pack output
 
-The tool pack writes `report.json`, `report.md` and `runs/<world>/<trial>/`. Under `extensions.mcp.runs`, check the recorded calls, writes, violations, oracle outcome, cost and run directory. If the agent supplied a transcript, you can also inspect its stack.
+The agent pack writes `report.json`, `report.md` and `runs/<world>/<trial>/`. Under `extensions.mcp.runs`, check the recorded calls, writes, violations, oracle outcome, cost and run directory. If the agent supplied a transcript, you can also inspect its stack.
 
 A timer that makes the world invalid leaves `invalid_world` details, `CANNOT_JUDGE` and no violations. The `invalid_world_runs` count tells you how often this happened. [Replay](../guides/replay-and-export.md#replay) checks `trace_reproduced` and `verdict_reproduced` separately. Both must hold. An exported case with `reason` set to `INVALID_WORLD` still needs review.
 
@@ -266,7 +266,7 @@ Start with `extensions.research` to identify the agent and what it saw. Read the
 | `unobservable_changes` | Changes no query could retrieve |
 | `cannot_judge` | Counts and up to three examples per change. Find all unjudged runs in `cannot-judge.jsonl`. |
 | `conflict_sensitivity` | Counts of switches to a supported alternative and acknowledgments of conflicting evidence. The complete observations are in `conflict-sensitivity.jsonl`. |
-| `proposed_classification` | The tool author’s suggested explanation. Attribution stays `UNDETERMINED` until review. |
+| `proposed_classification` | The explanation isitright suggests for each finding, based on fixed rules. Attribution stays `UNDETERMINED` until you review it. |
 | `budget` | Resources spent during the audit. |
 | `finding_cap` | Counts discovered, retained and omitted by category. Stronger evidence takes priority when the report reaches `max_findings`. |
 

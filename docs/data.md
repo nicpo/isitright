@@ -1,6 +1,6 @@
 # Data analysis agents
 
-The data pack audits evals for agents that write and run Python to answer questions about files. A sales assistant might calculate an average from a CSV or compare monthly reports. When its answer matches yours, isitright changes the data to see whether the calculation still works.
+The data pack audits evals for agents that write and run Python to answer questions about files. A sales assistant might calculate an average from a CSV or compare monthly reports. When its answer matches yours, isitright changes the data to see whether the calculation still works. Each changed version of the files is called a [world](glossary.md#world){.ir-term}.
 
 Suppose every order in the north has a known amount. Two programs agree on the average. One divides the sum by the number of orders, while the other counts only orders with a known amount. What happens when an order arrives without a price?
 
@@ -24,7 +24,7 @@ In `artifacts/quick-start-data/report.md`, look for `orders:run-1`. The audit re
 | Does the calculation hold up? | `data check` | The saved Python code runs on changed files. This is a *frozen audit*. |
 | Would my agent repeat the mistake? | `data audit` | The agent sees the changed files and can write different code. This is a *live audit*. |
 
-In the one comparison made so far, on data tasks, [frozen findings did not transfer to a live agent that wrote new code](concepts/live-agents.md#choosing-which-worlds-to-run) on the new data. If the agent notices the blank and changes how it calculates the average, the live answer can be right even though the original code failed. [Choose how to run the audit](data/run.md) based on which question you need to answer.
+A failure in one mode doesn’t predict a failure in the other. If the agent notices the blank and changes how it calculates the average, the live answer can be right even though the original code failed. We’ve compared the two modes once, on data tasks, and [frozen findings did not transfer to a live agent that wrote new code](concepts/live-agents.md#choosing-which-worlds-to-run). [Choose how to run the audit](data/run.md) based on which question you need to answer.
 
 ## A task
 
@@ -38,7 +38,7 @@ hints.yaml         optional declared hints
 data/              the data files (or data_dir in task.yaml)
 ```
 
-Here’s how to state a tolerance explicitly if your evaluator accepts answers within 0.01.
+The task file, `task.yaml`, names the question and the files the program can read. You can also use it to say how close an answer has to be. This one accepts answers within 0.01.
 
 ```yaml title="task.yaml"
 id: orders
@@ -50,7 +50,7 @@ answer:                     # optional; defaults come from the question text
   basis: the question asks for two decimal places
 ```
 
-The gold program is a reference implementation of the question. It runs on each mutated world with the same host as the program under test, so it follows the data. It sets `result` to the answer, a mapping from answer names to values:
+The gold program, `gold.py`, is your reference. It calculates the right answer from the files, so isitright can run it on each changed version and find out what the answer should be there. Store the answer in `result`, a dictionary that maps each answer name to its value.
 
 ```python title="gold.py"
 import pandas as pd
@@ -64,18 +64,22 @@ Check the reference against the question. Here it excludes missing amounts. If y
 
 ## Worlds
 
-A table is a collection, a row is an entity, and `__row` is a synthetic key (the position in the original file) unless the task names a key column. Mutations act on rows and cells, so the generic families (boundary, missing, duplicate, tie, empty, key collision, edge value, and the others) apply unchanged. The file is written from the state with the column order of the original, and the program reads it with its own `pd.read_csv`.
+isitright changes rows and cells, then writes a new file for the program to read. For example, it can blank out an amount, copy an order, move an order to another region or make two amounts equal. [Mutation families](concepts/worlds-and-mutations.md#families) lists the kinds of changes. The new file keeps the original column order, and the program opens it with its own `pd.read_csv` call, as it did before.
 
-These details matter when you compare a changed file with the original.
+isitright identifies each row by its position in the original file, which appears as `__row` in the report. If your table has an ID column, set it as the `key` in `task.yaml` and the report uses those IDs instead.
 
-- A missing cell is `None` in a state and an empty field in the file. `NaN`, `NA` and `NaT` never appear in a state.
-- Text that pandas reads back as missing (`NA`, `null`, `N/A`, `nan`, the empty string) cannot be written, so generation never proposes it.
-- The physical dtypes of a mutated world are what pandas infers from the written file. An integer column that gains a missing value becomes `float64`, as it would for the agent.
-- Floats are written with a decimal point, so a float column stays float.
-- Dates and timestamps are text in the file.
-- A dot in a column name is stored as U+2024 in the state and restored in the file.
+??? note "How are values written to the changed file?"
 
-The audit skips tables with more than 5000 rows, duplicate column names, a non-default index or mixed types in a column, as well as files in formats other than CSV and Parquet. The report gives the reason. Parquet needs the `parquet` extra.
+    Use these details when you compare a changed file with the original.
+
+    - **Missing values.** isitright records a missing cell as `None` and writes it as an empty field.
+    - **Text that looks missing.** pandas reads text such as `NA`, `null` and `nan` as a missing value, so isitright never writes that text into a cell.
+    - **Integers.** pandas chooses each column’s type when it reads the file. An integer column that gains a missing value becomes `float64`, as it would for your agent.
+    - **Floats.** isitright writes a decimal point, so a float column stays a float column.
+    - **Dates.** Dates and timestamps are text in the file.
+    - **Column names.** If a name contains a dot, the report shows a similar character (U+2024) in its place. The file keeps the original name.
+
+isitright reads CSV and Parquet files. Parquet needs the `parquet` extra. The audit skips a table if it has more than 5,000 rows, repeated column names, a custom index or a column that mixes types. The report gives the reason.
 
 ## Comparison
 
@@ -110,11 +114,26 @@ For other answer types, check the shape of the result. The InfiAgent-DABench for
 
 ## Hints
 
-Hints come from the program (`ast`), the schema and the question text, never from gold answers. A program yields `scope` (the files it reads), `column`, `literal` and `threshold` hints (constants compared with a column, with the side and inclusivity), and `ordering` hints (sort keys, `nlargest`, `idxmax`, `drop_duplicates`). The question text adds `column` hints with provenance `harvested:question`. Declared hints in `hints.yaml` use the core format. Model-proposed hints stay labeled `proposed` and never raise a validity tier.
+A [hint](glossary.md#hint){.ir-term} tells the search which columns and values are worth changing. isitright finds most of them for you by reading three things: the program’s code, the table’s columns and the question. It never uses the gold answer.
+
+| What isitright finds | Hint | Example |
+|---|---|---|
+| The files the program reads | `scope` | `pd.read_csv("orders.csv")` |
+| A column the program or the question uses | `column` | “mean of `amount`” |
+| A value the program compares with a column | `literal` or `threshold` | `df["amount"] > 100` |
+| A column the program sorts or ranks by | `ordering` | `nlargest(5, "amount")` |
+
+To add your own, write them in `hints.yaml` using the [hint format](reference/hints.md). If a model suggested a hint, mark it `proposed`. It can steer the search but never counts as evidence that a change is realistic.
 
 ## Constraints
 
-Domain rules use the core constraint language (`range`, `one_of`, `not_null`, `unique`, and `row_count`), declared in `constraints.yaml`. `{kind: row_count, collection: orders, min: 3}` bounds a table's size (`min`, `max` or both, with `min` not above `max`); every generated world and every minimization step is checked against it, so a counterexample never has fewer rows than you declared. With no rules a finding is `STRUCTURAL` only. A pandera schema can be imported (extra `data-schema`):
+Some changes can’t happen in your business. A *constraint* tells isitright to leave them out. Declare your rules in `constraints.yaml` using these kinds: `range`, `one_of`, `not_null`, `unique` and `row_count`.
+
+For example, `{kind: row_count, collection: orders, min: 3}` keeps at least three orders in the table. You can set `min`, `max` or both. isitright checks every changed table against your rules, and checks again each time it removes rows to simplify a finding. The example you see will never have fewer than three orders.
+
+Without any rules, a finding is marked `STRUCTURAL`. That means the file is well formed, but you still need to decide whether the change could happen.
+
+If you already describe your table with a pandera schema, install the `data-schema` extra and import the rules from it.
 
 ```python
 from isitright.packs.data.pandera_import import constraints_from_pandera
@@ -122,7 +141,7 @@ from isitright.packs.data.pandera_import import constraints_from_pandera
 rules, notes = constraints_from_pandera("orders", schema)
 ```
 
-`notes` lists each pandera check that has no equivalent and is therefore not checked.
+Read `notes` after the import. It lists the pandera checks that have no equivalent in isitright, so the audit doesn’t apply them.
 
 ## What a result means
 

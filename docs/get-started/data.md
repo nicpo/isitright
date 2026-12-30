@@ -32,7 +32,7 @@ The reference drops missing amounts, then takes the mean of the north rows: `nor
 
 ## Step 2. Audit the programs
 
-Run the recorded programs on up to 100 changes each. The `--reuse 50` option lets the audit reuse a Python process for up to 50 runs. Use `--trust-code` only for programs you trust. The [execution limits](../data/run.md#the-host-and-what-it-does-not-protect) don’t fully isolate untrusted code. On Linux and macOS the memory monitor checks periodically, so it gives approximate protection, not a guaranteed upper bound on memory.
+Run the recorded programs on up to 100 changes each. The `--reuse 50` option lets the audit reuse a Python process for up to 50 runs. Use `--trust-code` only for programs you trust. isitright doesn’t fully isolate it from your computer.
 
 ```console
 isitright data check examples/data/quickstart/orders --programs examples/data/quickstart/programs.jsonl \
@@ -44,6 +44,10 @@ orders:run-1: COUNTEREXAMPLE_FOUND
 orders:run-2: NOT_FOUND_WITHIN_BUDGET
 2 program(s) checked, 1 with a minimized disagreement. Report: artifacts/quick-start-data
 ```
+
+??? note "Before you audit your own programs"
+
+    isitright limits how long each program runs and how much memory it uses. On Linux and macOS it checks memory at short intervals, which gives approximate protection, not a guaranteed upper bound on memory. See [what the limits protect](../data/run.md#the-host-and-what-it-does-not-protect).
 
 <span id="3-read-the-finding"></span>
 

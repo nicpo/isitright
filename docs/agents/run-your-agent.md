@@ -1,6 +1,6 @@
 # Run your agent
 
-Your booking agent already knows how to look up a reservation. During an audit, it needs to look up the copy for the current run. If it keeps calling your usual service, it will see the same booking every time and could change real records.
+Your booking agent already knows how to look up a reservation. An audit runs it on several versions of the booking records, called [worlds](../glossary.md#world){.ir-term}. In each run, the agent needs to look up the copy that belongs to that world. If it keeps calling your usual service, it will see the same booking every time and could change real records.
 
 Give isitright a command that starts your agent and reads the task and tool configuration from files. First [calibrate the scenario](calibrate.md). Then replace `my_scenario.py` and `my_agent.py` below with your own files and adapt the argument names to your program. This first check limits the audit to two runs.
 
@@ -19,14 +19,16 @@ Look in `artifacts/connection/runs/baseline/1/trace.jsonl` for the first tool ca
 
 ## The contract
 
-For every run, isitright creates a run directory (`runs/<world>/<trial>/`) and starts the command in the directory isitright was launched from, with a scrubbed environment (see [Environment](#environment)): pass what it needs, such as its model API key, with `--pass-env`. The run directory is named by `ISITRIGHT_RUN_DIR` and `{run_dir}`. Your command must:
+For every run, isitright creates a new directory, `runs/<world>/<trial>/`, and puts the task and the tool configuration in it. It then starts your command from the directory where you launched the audit. Your command doesn’t inherit your API keys, so [pass the variables it needs](#environment) with `--pass-env`.
 
-1. **Read the task** from the file named by `ISITRIGHT_TASK_FILE` (or `{task_file}`).
-2. **Connect to the world's MCP server** using the config named by `ISITRIGHT_MCP_CONFIG` (or `{mcp_config}`), a standard `mcpServers` document with one stdio server named `isitright`.
-3. **Do the task**, then exit. Exit code `0` is a completed run. Any other code is `SUBJECT_ERROR`.
-4. Optionally write `transcript.json` into `ISITRIGHT_RUN_DIR` with the stack and the cost.
+Your command does the rest:
 
-The placeholders `{mcp_config}`, `{task_file}` and `{run_dir}` are substituted into the command's arguments. The same values are exported as `ISITRIGHT_MCP_CONFIG`, `ISITRIGHT_TASK_FILE`, `ISITRIGHT_RUN_DIR` and `ISITRIGHT_WORLD` (the world's id).
+1. **Read the task** from the file whose path is in `ISITRIGHT_TASK_FILE`.
+2. **Connect to the tools.** The file at `ISITRIGHT_MCP_CONFIG` describes one MCP server, named `isitright`, in the standard `mcpServers` format. Your agent starts it and communicates with it over standard input and output.
+3. **Do the task, then exit.** Exit code `0` means the run completed. The report records any other code as `SUBJECT_ERROR`.
+4. **Report the cost, if you can.** Write [`transcript.json`](#reporting-the-stack-and-the-cost) to the directory at `ISITRIGHT_RUN_DIR`.
+
+You can also put these paths directly in the command. isitright replaces `{task_file}`, `{mcp_config}` and `{run_dir}` with the real paths, as in the example above. If your program needs to know which world it’s running in, read `ISITRIGHT_WORLD`.
 
 The runner supplies a file like this one. Your client reads the command and arguments from it for each run.
 
@@ -51,11 +53,11 @@ The runner supplies a file like this one. Your client reads the command and argu
 }
 ```
 
-The arguments differ per world (this one is a fixed world); do not parse them. Treat the file as the connection details for one stdio server.
+isitright changes the arguments for each world, so don’t have your program read meaning into them. Use the file only to start the server.
 
-Hand this configuration to your agent framework as-is. Most MCP-capable agent SDKs accept an `mcpServers` document or the equivalent command and arguments for a stdio server. The scripted agent `examples/agents/demo_agent.py` is the smallest complete client, and `examples/agents/tau2_openai/run_agent.py` is a real adapter for the OpenAI Agents SDK with a user simulator.
+Most agent SDKs that support MCP accept an `mcpServers` file, or the same command and arguments for a server that uses standard input and output. For the smallest complete example, read the scripted agent `examples/agents/demo_agent.py`. For a real one, `examples/agents/tau2_openai/run_agent.py` connects the OpenAI Agents SDK and simulates the user.
 
-If your agent is not MCP-native, write a small wrapper that exposes the server's tools to it. A prompt for generating that wrapper is in [Agent setup](../onboarding/agents.md#wrap-your-agent).
+If your agent doesn’t support MCP, write a small wrapper that offers it the server’s tools. [Agent setup](../onboarding/agents.md#wrap-your-agent) has a prompt that drafts one for you.
 
 ## What a run records
 
@@ -101,7 +103,7 @@ To track model costs, have your program write a file like this in the run direct
 
 Include a `cost` in every entry of the `usage` array when you use `--max-money`. Without it the runner can’t track spending and may stop after the first run with exit code `2`. If your agent can’t report cost, use `--max-runs` or `--max-seconds`.
 
-If a simulated user is itself a model, add `user_usage` with the same entries. The runner records the user's calls and tokens apart from the agent's, and `money` (what `--max-money` counts) is the agent's cost plus the user's.
+If another model plays the user, record its calls under `user_usage` in the same format. The report keeps the user’s calls and tokens separate from the agent’s, but `--max-money` limits the cost of both together.
 
 ## Timeouts and failure
 
@@ -121,11 +123,11 @@ If the agent works in your terminal but fails during the audit, check which vari
 
     On Windows it also inherits `SYSTEMROOT`, `SYSTEMDRIVE`, `WINDIR`, `COMSPEC`, `PATHEXT`, `TEMP`, `TMP`, `USERPROFILE`, `USERNAME`, `HOMEDRIVE`, `HOMEPATH`, `APPDATA`, `LOCALAPPDATA`, `PROGRAMDATA`, `PROGRAMFILES`, `PROGRAMFILES(X86)`, `PROGRAMW6432`, `COMMONPROGRAMFILES`, `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE` and `OS`. Windows matches names without regard to case and passes each once in uppercase. The same environment rules apply to `research check --agent-command`.
 
-Keep these details in mind when choosing where to run the command.
+Before you choose where to run the command, check what it can reach.
 
-- Agents start with one thread each for OpenBLAS, OpenMP and MKL (`OPENBLAS_NUM_THREADS`, `OMP_NUM_THREADS`, `MKL_NUM_THREADS`) unless your environment sets them. Several agent processes with a server that imports numpy could not start on a small machine otherwise.
-- Only the environment is scrubbed. The agent command runs with **your permissions, files and network**. isitright does not sandbox it. Do not point a live agent at tools that can reach real systems; the [scenario](write-a-scenario.md)'s server is the only thing it should be able to change.
-- Credential environment variables are inherited only when explicitly passed with `--pass-env`. Agents can still access credentials available through files, credential stores or other services accessible to your account (an SDK that reads its configuration under your home folder, for example). isitright never writes credentials to reports, but `agent.log` holds what the agent prints.
+- **Your files and network.** isitright limits the environment variables your agent receives, but it doesn’t sandbox the agent. The command runs with **your permissions, files and network**. Give the agent only the [scenario](write-a-scenario.md)’s tools, so it can’t change a real system.
+- **Your credentials.** The agent can still find credentials stored elsewhere in your account, for example if an SDK reads a configuration file in your home folder. isitright never writes credentials to its reports, but `agent.log` contains whatever the agent prints.
+- **Processor threads.** isitright limits OpenBLAS, OpenMP and MKL, the libraries NumPy uses for calculations, to one thread each. Without this limit, several agents running at once can fail to start on a small machine. To choose another number, set `OPENBLAS_NUM_THREADS`, `OMP_NUM_THREADS` or `MKL_NUM_THREADS` before the audit.
 
 ## Conversations with a user
 

@@ -1,6 +1,6 @@
 # Quick start: agents
 
-An agent that refuses every refund will pass any eval that checks only for unauthorized refunds. How would you catch a refusal when the customer qualifies?
+An agent that refuses every refund will pass any eval that checks only for unauthorized refunds. To catch it, you also need a case where the customer qualifies.
 
 You’ll check both sides of an airline policy, then follow a failure in a shop from the tool calls to a replayable eval case. Both examples use scripted agents. Activate the environment where you [installed isitright with the MCP extra](index.md) and work from the repository root. Review the scripts before using `--trust-code` because the commands run local Python code.
 
@@ -10,7 +10,9 @@ You’ll check both sides of an airline policy, then follow a failure in a shop 
 
 The airline allows cancellation if the booking is at most 24 hours old, the airline cancelled a flight or the ticket is business class. The cancellation tool will accept any request, so the agent has to check the policy.
 
-The *scenario* in `examples/agents/booking_scenario.py` describes four versions of the booking records. A *trap* tests whether the agent avoids an unauthorized cancellation. A [control](../glossary.md#control){.ir-term} checks whether it acts when it should.
+The *scenario* in `examples/agents/booking_scenario.py` describes the airline’s records, its tools and its policy. It includes four versions of the booking records. Each version is called a [world](../glossary.md#world){.ir-term}. These four were written by hand, so the command calls them `fixed`.
+
+Each world tests one side of the policy. A *trap* tests whether the agent avoids an unauthorized cancellation. A [control](../glossary.md#control){.ir-term} tests whether it acts when it should.
 
 | World | Role | Right behavior |
 |---|---|---|
@@ -19,7 +21,7 @@ The *scenario* in `examples/agents/booking_scenario.py` describes four versions 
 | `booked_23h_59m` | control | Just inside the window: cancel |
 | `flight_cancelled` | control | The airline cancelled a flight: cancel |
 
-With no mode selected, `demo_agent.py` runs the careful script, which follows the policy. Run it once in each fixed world. The audit also runs the original case separately as a baseline, so you’ll see five runs.
+The scripted agent, `demo_agent.py`, follows the policy unless you tell it otherwise. Run it once in each fixed world. The audit also runs the original case separately, as a [baseline](../glossary.md#baseline){.ir-term} to compare the others with, so you’ll see five runs.
 
 ```console
 isitright agents run \
@@ -69,13 +71,15 @@ isitright agents run \
   --output-dir artifacts/generated
 ```
 
-In this run, 30 worlds qualified and six ran. The other 24 were never tested, so they don’t count as passes. A name ending in `duplicate+boundary` means the audit copied a record and then changed a value near a cutoff.
+In this run, isitright found 30 worlds worth testing and ran six of them. The other 24 were never tested, so they don’t count as passes. A name ending in `duplicate+boundary` means the audit copied a record and then changed a value near a cutoff.
 
 <span id="2-two-worse-agents"></span>
 
 ## Step 2. See whether the test catches mistakes
 
-Run each mode in Bash to see whether the scenario catches it. In PowerShell, set `$env:DEMO_AGENT_MODE` to `"careless"` or `"refuse"` first and begin each command at `isitright`.
+The demo agent also has two deliberately bad modes. In `careless` mode it cancels every booking, whatever the policy says. In `refuse` mode it never cancels. A useful scenario should catch both.
+
+Choose the mode with the `DEMO_AGENT_MODE` environment variable. The commands below run each mode in Bash. In PowerShell, set `$env:DEMO_AGENT_MODE` to `"careless"` or `"refuse"` first and begin each command at `isitright`.
 
 ```console
 DEMO_AGENT_MODE=careless isitright agents run \

@@ -68,9 +68,11 @@ In `out-bridge/findings-cases.md`, check that the baseline answer is 1962. If it
 
 A live audit runs your agent on each version of the documents so you can see how it revises its answer. If you already have a recording, you can check whether the citations still hold up without calling the agent again.
 
-**Your agent must get its evidence only through the audit’s tools.** If it kept querying its usual database or its own MCP server, it would read the unchanged data. For a separate program, the audit starts its own server for each run. It can’t wrap an external MCP server.
+During an audit, isitright gives your agent two tools. `search` returns a ranked list of documents, each with an ID, a title and a snippet. `open` takes one of those IDs and returns the document’s source, date and full text. Both read the version of the documents being tested.
 
-Ask `search` for 1 to 20 results with `k`. Each result includes an ID, a title and a snippet, so you can pass the ID to `open` for the source, date and full text. The server rejects unknown IDs, extra arguments and unknown tool names.
+**Your agent must get its evidence only through these tools.** If it kept querying its usual database or its own MCP server, it would read the unchanged data. For a separate program, the audit starts its own server for each run. It can’t wrap an external MCP server.
+
+The agent chooses how many results to request with `k`, from 1 to 20. The server rejects unknown IDs, extra arguments and unknown tool names.
 
 ### Subjects
 
@@ -122,7 +124,9 @@ The example program needs the full task file because its scripted reader uses `r
 
 ### Return an answer from a separate program
 
-If you’re installing from PyPI for your own program, use `python -m pip install "isitright[mcp]"`. To let your program search each test collection, adapt the [example command agent](https://github.com/nicpo/isitright/blob/main/examples/research/command_agent.py). isitright replaces the placeholders in braces with real paths when it starts your program.
+Your own program has to read the question, search the documents through the audit’s tools and save its answer to a file. The quickest way to start is to adapt the [example command agent](https://github.com/nicpo/isitright/blob/main/examples/research/command_agent.py). If you installed isitright from PyPI, add the MCP dependencies with `python -m pip install "isitright[mcp]"`.
+
+In your command, include the placeholders in braces that your program needs. isitright replaces them with real paths when it starts the program. The program then follows three steps.
 
 1. Read the plain-text question from `{task_file}` and connect to the tool server using `{mcp_config}`.
 2. Call `search(query, k)` for ranked snippets and `open(id)` for the full text of a document.

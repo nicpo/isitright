@@ -1,6 +1,6 @@
 # Publish an audit record
 
-You want readers of an eval set to see how many cases you audited without sharing the questions or the database. Every pack writes an *audit record* alongside the report. You can publish the counts and keep the evidence needed to verify them privately.
+Suppose you publish an eval set and want readers to know how many cases you audited, without sharing the questions or the database. Every pack writes an *audit record* alongside the report. You can publish the counts and keep the evidence needed to verify them privately.
 
 ## What it says
 

@@ -1,6 +1,6 @@
 # Use in CI
 
-The [invoice suite](../sql/audit-a-suite.md) finds two counterexamples. By default the job still passes. Choose a failure policy if you want your continuous integration (CI) job to block a change when the audit finds a problem.
+You can run an audit in continuous integration (CI) and have it block a change when it finds a problem. By default it won’t. For example, the [invoice suite](../sql/audit-a-suite.md) checks three SQL queries on changed versions of a small database, called [worlds](../glossary.md#world){.ir-term}. It finds problems with two of them, and the job still passes. To block the change, choose a failure policy.
 
 ## Policies
 
@@ -32,19 +32,19 @@ The [shop example](../get-started/agents.md) shows why the policy matters. The a
 |---|---|---|
 | A paired test establishes a higher failure rate | `--fail-on rate-increase` | No |
 | Even one eligible run fails | `--fail-on observed-failure` | Yes |
-| A paired test establishes a higher failure rate, and the finding breaks an invariant | `--fail-on invariant-violation` for tools | No |
+| A paired test establishes a higher failure rate, and the finding breaks an invariant | `--fail-on invariant-violation` (agent pack only) | No |
 
-For a fixed world marked `NOT_ASSESSED`, check the records yourself. The policy can act on the run even though no validator checked the world.
+If you wrote a world by hand and supplied no validation function, the report marks it `NOT_ASSESSED`. The policy can still block a build because of it, so check for yourself that those records could occur.
 
 <span id="one-policy-for-equivalent-evidence"></span>
 
 ### The same policy in each pack
 
-Choose one value for `--fail-on`. Use `rate-increase` if you want to require a paired decision. Choose `observed-failure` if a single failure should also block the build.
+The same choice can have a different name in another pack. A blocked build always exits with `3`.
 
 | Pack | Count a rate increase | Count a lone observed failure | Require domain validation |
 |---|---|---|---|
-| Tools | `rate-increase` or `any-finding` | `observed-failure` | Unavailable |
+| Agents | `rate-increase` or `any-finding` | `observed-failure` | Unavailable |
 | Research | `rate-increase` or `any-counterexample` | `observed-failure` | `domain-counterexample` |
 | Live data analysis | `rate-increase` or `any-counterexample` | `observed-failure` | `domain-counterexample` |
 
@@ -56,7 +56,7 @@ The `data check` command audits recorded programs and has no `--fail-on` option.
 
 If every case is `UNSUPPORTED` or `INCONCLUSIVE`, or the suite is empty, SQL, research and data audits exit with `4`. A mixed suite with at least one audited case follows your policy. Check the skipped count too.
 
-Use `--allow-unaudited` only if you expect an empty or entirely unauditable suite. It applies the ordinary policy instead. A bad path or invalid option still returns `2`. The `agents run` command uses its own codes below.
+If you expect a suite to be empty or impossible to audit, add `--allow-unaudited` and the command will follow your ordinary policy instead. It doesn’t hide other mistakes, so a bad path or an invalid option still returns `2`. The `agents run` command uses different codes, listed below.
 
 ## Emulated findings
 

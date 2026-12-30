@@ -12,9 +12,11 @@ For example, suppose two SQL queries both return a total of 130 on the original 
 
 ## Control
 
-A test in which the agent should change its response when the inputs change.
+A case the agent can pass only by responding to it, either by taking an action or by changing its answer.
 
-For example, suppose an agent says a bridge was completed in 1962. If the newspaper withdraws the only article supporting that date, the agent should mention the withdrawal or decline to answer.
+For a tool-using agent, a control requires an action, such as cancelling an eligible booking. An agent that refuses every request fails it.
+
+For a research agent, a control requires a different response from the original one. Suppose an agent says a bridge was completed in 1962. If the newspaper withdraws the only article supporting that date, the agent should mention the withdrawal or decline to answer.
 
 [How controls differ from traps](concepts/oracles-and-roles.md#roles-controls-and-traps)
 

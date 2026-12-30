@@ -1,6 +1,6 @@
 # Confirm a data warehouse finding
 
-DuckDB found an order that disappears from your agent’s sales report. Would it disappear on BigQuery too? *Confirmation* runs the two queries on your chosen engine with the rows that exposed the difference.
+DuckDB found an order that disappears from your agent’s sales report. It might not disappear on BigQuery, because the two engines can treat the same query differently. *Confirmation* runs the two queries on your chosen engine with the rows that exposed the difference.
 
 In the [quick start](../get-started/data-warehouses.md), order 10 has no items. The reference returns one row and the agent returns none. A local [replay](../glossary.md#replay){.ir-term} repeats that test on DuckDB. To check BigQuery’s behavior, run the audit again with `--confirm bigquery`.
 
@@ -185,7 +185,7 @@ If the input data causes an error, raise `isitright.packs.sql.QueryDataError` or
 
 ### PrestoDB
 
-Use the connection command above to check a finding on PrestoDB. For an example using `presto-python-client`, see `examples/sql/prestodb/connection_example.py`. The repository’s Trino observations don’t establish how PrestoDB handles the same examples.
+To check a finding on PrestoDB, use the connection command above with a function that connects to your server. `examples/sql/prestodb/connection_example.py` shows one that uses `presto-python-client`. Run this check even if a similar example in the repository was tested on Trino, because PrestoDB can handle the same query differently.
 
 ??? note "Check the repository examples on a PrestoDB server"
 

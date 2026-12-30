@@ -263,6 +263,6 @@ The [Spider 2.0-lite demo](https://github.com/nicpo/isitright/blob/main/examples
 
 Check [Supported SQL](supported-sql.md) before adapting a query. These constructs need particular attention.
 
-- BigQuery — wildcard tables, geography and `ST_` functions, `JSON`, `BIGNUMERIC`, `INTERVAL`, implicit correlated unnesting (`FROM t, t.arr`), `LIMIT` inside `ARRAY_AGG`, `EXTRACT(WEEK …)`, `DATE_TRUNC` when the expression type is unknown and BigQuery ML.
-- **Statements** — scripts, `DECLARE`, multiple statements, `MERGE` and other writes.
-- **Execution** — Snowflake, Spark SQL and running the search itself on a data warehouse. [Confirmation](confirm.md) runs only the examples that exposed a difference.
+- **BigQuery.** Wildcard tables, geography and `ST_` functions, `JSON`, `BIGNUMERIC`, `INTERVAL`, implicit correlated unnesting (`FROM t, t.arr`), `LIMIT` inside `ARRAY_AGG`, `EXTRACT(WEEK …)`, `DATE_TRUNC` when the expression type is unknown and BigQuery ML.
+- **Statements.** Scripts, `DECLARE`, multiple statements, `MERGE` and other writes.
+- **Execution.** Snowflake, Spark SQL and running the search itself on a data warehouse. [Confirmation](confirm.md) runs only the examples that exposed a difference.

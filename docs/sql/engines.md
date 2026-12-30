@@ -13,7 +13,7 @@ Replace `<file>` with the path to your SQLite database, for example `invoices.sq
 | PostgreSQL, for a faster first pass | `--engine duckdb --schema schema.sql` | DuckDB interprets the PostgreSQL queries. [Check the result](#emulation-and-native-verification) before relying on it. |
 | BigQuery, Presto or Trino | `--schema schema.sql` with `--dialect bigquery`, `--dialect presto` or `--dialect trino` | DuckDB searches locally. You can [confirm the result on your data warehouse](confirm.md). |
 
-SQLite comes with the base install. Install `isitright[postgres]` for local PostgreSQL or `isitright[duckdb]` for DuckDB. To try both together, run
+SQLite comes with the base install. Install `isitright[postgres]` for local PostgreSQL or `isitright[duckdb]` for DuckDB. To try both together, run this command.
 
 ```console
 python -m pip install "isitright[duckdb,postgres]"
@@ -27,7 +27,7 @@ isitright sql check --engine duckdb --schema examples/postgres/schema.sql \
   --output-dir artifacts/duckdb-example
 ```
 
-In this run, isitright tried an item worth exactly 100. The reference left it out. The agent returned its ID.
+In this run, isitright tried an item worth exactly 100. The reference query left it out, but the agent’s query returned its ID.
 
 ```text
 Reference returned: []
@@ -77,7 +77,9 @@ In `case_report.json`, look under `cases[0].execution_fidelity` for the first ca
 
 For the item example, look for a difference in row counts on both engines. [Data warehouse confirmation](confirm.md#read-the-result) uses the same four statuses. A verified result there shows `NATIVE_INLINE` because the queries run on your service.
 
-For example, a query error on PostgreSQL doesn’t confirm a row-count difference on DuckDB. The three categories are a candidate error, different row counts and different values with equal counts. The headline describes DuckDB’s result. Look in `divergence.native_results` for PostgreSQL’s answers. [Minimization](../concepts/minimization-and-replay.md) preserves a confirmed disagreement as the example gets smaller.
+isitright confirms a finding only if both engines show the same kind of disagreement. There are three kinds: the agent’s query fails, the queries return different numbers of rows, or they return the same number of rows with different values. For example, if the row counts differ on DuckDB but the agent’s query fails on PostgreSQL, the finding isn’t confirmed.
+
+The headline in the report describes DuckDB’s result. For PostgreSQL’s answers, look in `divergence.native_results`. [Minimization](../concepts/minimization-and-replay.md) preserves a confirmed disagreement as the example gets smaller.
 
 ??? note "Why integer division can change the answer"
 
@@ -111,11 +113,15 @@ DuckDB 1.5.6 returns `NULL` for integer `mod(n, 0)`. Trino and PrestoDB are expe
 
 ## How SQLite and PostgreSQL handle query errors
 
-If the reference succeeds but the candidate fails because of a value in a row, isitright reports a candidate error. If the reference fails on that value, the audit skips that input.
+Sometimes a query fails because of a value in a row, such as text that can’t be converted to a number. If only the agent’s query fails, isitright reports a candidate error. If the reference fails, there’s no right answer to compare with, so isitright skips that input. Which errors count depends on the engine.
 
-SQLite recognizes integer overflow, malformed JSON and a BLOB in a JSON result. Division by zero returns `NULL`. Other query errors skip the input.
+**SQLite.** isitright reports integer overflow, malformed JSON and a BLOB in a JSON result as candidate errors. Division by zero isn’t an error in SQLite, which returns `NULL`. After any other query error, isitright skips the input.
 
-PostgreSQL recognizes SQLSTATE classes 22 (data exceptions) and 21 (cardinality violations). By default, PostgreSQL has 30 seconds to run each query. To allow a minute per query, add `--timeout 60` to `isitright sql check` or `isitright sql suite`. If either query times out, isitright skips that input. Other query failures, including other cancellations with code 57014, stop the audit as inconclusive. DuckDB’s PostgreSQL emulation recognizes conversion, range and invalid input errors. A difference found locally can be checked again on PostgreSQL.
+**PostgreSQL.** isitright reports data exceptions (SQLSTATE class 22) and cardinality violations (class 21) as candidate errors. Any other failure stops the audit as inconclusive, including a query cancelled for a reason other than the time limit.
+
+Each query has 30 seconds to run, and isitright skips the input if either query takes longer. To allow a minute, add `--timeout 60` to `isitright sql check` or `isitright sql suite`.
+
+**DuckDB, when it stands in for PostgreSQL.** isitright reports conversion, range and invalid input errors as candidate errors. You can then check the difference on PostgreSQL itself.
 
 ## Large databases
 

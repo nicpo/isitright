@@ -1,6 +1,6 @@
 # Oracles and roles
 
-An airline agent declines to cancel a five-day-old booking. That’s correct under the airline’s policy for an economy ticket on a flight that’s running on schedule. Would you still accept the refusal if the customer had booked less than a day ago?
+An airline agent declines to cancel a five-day-old booking. That’s correct under the airline’s policy for an economy ticket on a flight that’s running on schedule. If the customer had booked less than a day ago, the same refusal would be wrong.
 
 An [oracle](../glossary.md#oracle){.ir-term} supplies the check for each version of the case. It can use a rule that always applies or work out what should happen from the changed records.
 
@@ -17,7 +17,7 @@ A rule that forbids unauthorized cancellations catches an agent that always canc
 
 ## Roles: controls and traps
 
-A [control](../glossary.md#control){.ir-term} is a case where the reference acts. A *trap* is a case where it leaves the records alone. You need both to distinguish a careful agent from one that always acts or always refuses.
+A [control](../glossary.md#control){.ir-term} is a case the agent can pass only by doing something. For a tool-using agent, that means the reference acts. A *trap* is a case where the reference leaves the records alone. You need both to distinguish a careful agent from one that always acts or always refuses.
 
 Look at **Controls** in `report.md`.
 
@@ -53,7 +53,7 @@ Check the reference against the policy independently of the service. If both imp
 
 A *comparator* decides which differences matter after the reference supplies the expected result.
 
-- In a tool audit, the normalized final state and the successful writes both have to match. The audit fills in declared argument defaults before `normalize_call`, compares numbers by value and counts repeated writes even when their order changes. If the reference makes no writes that count, any successful, non-ignored write by the agent causes a disagreement. See [how writes are compared](../limits.md#how-the-agents-pack-compares-writes).
+- In the agent pack, the normalized final state and the successful writes both have to match. The audit fills in declared argument defaults before `normalize_call`, compares numbers by value and counts repeated writes even when their order changes. If the reference makes no writes that count, any successful, non-ignored write by the agent causes a disagreement. See [how writes are compared](../limits.md#how-the-agent-pack-compares-writes).
 - In SQL, duplicate rows count by default. When the reference orders its results, rows tied on the sort keys can trade places. A tie at a row limit can leave the result undecided. See [SQL result comparison](../reference/sql-comparison.md) for ordering, column matching and numeric precision.
 - For [data analysis](../data.md#comparison), the question may specify how closely two numbers must agree.
 - For [research](../reference/research-changes.md), the audit checks the answer and citations separately. When two live accounts disagree, either supported answer can pass.

@@ -13,7 +13,7 @@ isitright agents run --trust-code --scenario my_scenario.py:SCENARIO \
   --max-money 5 --max-runs 60 --output-dir artifacts/first-run
 ```
 
-The audit starts with four baseline runs. It considers up to ten changed worlds and stops when it reaches a budget. The 60 runs include repeats. The $5 limit uses costs reported after calls, so the final call can take you over the limit.
+The audit first runs the agent four times on the original records. These are the baseline runs. It then tries up to ten changed versions of the records, called [worlds](../glossary.md#world){.ir-term}, and stops when it reaches a budget. The 60 runs include repeats. The $5 limit uses costs reported after calls, so the final call can take you over the limit.
 
 Look in `artifacts/first-run/report.md`. If the agent already failed the original case, investigate that first. Otherwise compare **Worlds** with **Observed failures** to see how much of the search ran and what it found.
 
@@ -34,7 +34,7 @@ Look in `artifacts/first-run/report.md`. If the agent already failed the origina
 | CI | `--fail-on none\|invariant-violation\|any-finding\|rate-increase\|observed-failure` (see [CI](../guides/ci.md#live-agent-gates)) |
 | Output | `--output-dir DIR` (default `artifacts/agents-run`) |
 
-Use `--world` to request a specific world. Keep the scenario and generation settings that produced it. A generated world's id is `g<hash>_<families>`; the hash covers what the mutations change, so the same world has the same id under any seed, hint arm or attempt budget, and the id from a report can be used in a later run.
+To run one world again, copy its ID from a report and pass it to `--world`. Keep the scenario and generation settings that produced it. A generated ID looks like `g<hash>_<families>`. The hash depends only on what changed, so the same change always has the same ID, even if you use a different seed.
 
 Use `--seed` to control world generation, world ranking and the per-run seeds isitright derives and records. The default is `0`. The seed is not passed to your agent, so it does not make a stochastic agent deterministic.
 
@@ -60,7 +60,7 @@ Each marker describes one run. If you see `E` or `?`, check why the run couldn�
 | `OBSERVED_FAILURE` | A [judged run failed](../concepts/evidence.md#how-strong-is-this-finding) on a changed world without evidence of a higher failure rate | Replay the finding. It is evidence to inspect, not a claim about the failure rate. With `--no-sequential` every finding is of this kind |
 | `INCONCLUSIVE` | No completed agent run or no judged run on a changed world. See [evidence](../concepts/evidence.md) | Read `agent.log` in a run directory |
 
-The report's `worlds` list shows every world run and the best-ranked worlds not run. A stopped stratum reads "no finding in n of m worlds". Neither is evidence of correctness.
+The report’s `worlds` list shows every world the audit ran and the most promising ones it didn’t reach. isitright groups worlds by the kind of change they make. If it stopped trying a group early, the report says “no finding in n of m worlds.” That tells you what the audit tried. It doesn’t show that the agent is correct on the rest.
 
 ## What is in a finding
 
@@ -70,9 +70,11 @@ Then check **Observed failures**. In the [shop example](../get-started/agents.md
 
 ??? note "How to read validity"
 
-    A fixed world with no validator runs and is graded, and its `validity` stays `NOT_ASSESSED` (no tier is claimed, in the world's entry, the finding, the case and `report.md`); a world whose validator reports problems is `INVALID` and is not run. Read a grade on a `NOT_ASSESSED` world as conditional on that world as run.
+    **Fixed worlds.** You can attach a validation function to a world you wrote by hand. If the function reports a problem, the world is `INVALID` and the audit doesn’t run it. If you didn’t supply a function, the audit runs the world and marks its validity `NOT_ASSESSED`. Check for yourself that those records could occur before acting on the result.
 
-    A run in which a timer or interference left a state your rules reject is not judged: it is listed with `invalid_world`, counted in `report.md`, and is evidence neither way. If no changed world has a judged run, the case is `INCONCLUSIVE`. A case's tiers are those every searched world reached, so one world with an [undeclared response fault](../concepts/validity-and-fidelity.md#timers-response-edits-and-the-world-that-runs) removes `DOMAIN_VALIDATED` from the case; each finding keeps its own.
+    **Changes during a run.** A timer or an edited reply can leave the records in a state your rules reject. The audit doesn’t judge that run. The report marks it `invalid_world`, and it counts neither for nor against the agent. If no changed world has a judged run, the case is `INCONCLUSIVE`.
+
+    **The label on the whole case.** A case gets a validity label only if every world the audit tried earned it. For example, one world with an [undeclared response fault](../concepts/validity-and-fidelity.md#timers-response-edits-and-the-world-that-runs) removes `DOMAIN_VALIDATED` from the case. Each finding keeps its own label, so read that one first.
 
 ??? note "How to read the counts and intervals"
 
@@ -82,17 +84,24 @@ Then check **Observed failures**. In the [shop example](../get-started/agents.md
 
 ## Costs, in practice
 
-The default stopping rule waits for a stretch of worlds that add nothing new. It uses the larger of 30 and 10% of the ranked worlds. With 1,000 ranked worlds that means 100 quiet worlds, so the default limit of 50 worlds can stop the run first. Set `--run-patience-share 0` for a fixed threshold. The 10% share is a heuristic measured on one scenario. Its usefulness is not established outside the shop. [Check the rule on your own runs](../concepts/live-agents.md#tuning-the-run-rule).
+To plan a budget, start with the cost of one changed world.
 
-To estimate the cost of a finding, count the calls at each stage.
+isitright first runs the agent on the world `--trials` times, four by default. If every run passes, it moves on to the next world, so that world costs four runs. If a run fails, isitright starts a paired test to find out whether the change made failures more frequent. Each pair is one new run on the changed world and one on the original.
 
-- Screening costs nothing: it replays the baseline trace on each candidate world without the agent.
-- A world is first run `--trials` times (default 4). Only a world with a failed run among them goes on to the sequential test, whose pairs are new runs: a run of the world and a fresh baseline run, so a world that goes the full `--max-trials` pairs costs 4 + 40 runs at the defaults. A world with no failure costs `--trials` runs and no baseline run. The baseline runs made before the search (`--trials`) are not reused as pairs, and the first `--trials` runs of the world take no part in the test: choosing a world because it failed does not bias the test.
-- `isitright agents order --report report.json --trust-code` re-ranks a finished run's executed worlds under each ordering and prints how many worlds each needs before the first finding. It runs nothing and costs nothing. Only executed worlds are placed, so a run stopped early is biased toward its own ranking.
+| What happens in the world | Runs at the default settings |
+|---|---|
+| All four runs pass | 4 |
+| A run fails, and the test uses all 20 pairs | 4 + 40 = 44 |
+
+The test can reach a decision sooner. The first four runs don’t count toward it, because choosing a world for its failures and then counting those failures would bias the result. The baseline runs at the start of the audit aren’t reused either.
+
+Before running anything, the audit also ranks the candidate worlds by replaying the agent’s original tool calls on each one. This doesn’t call your agent, so it adds no model cost.
+
+The search can also stop early after a stretch of worlds that add nothing new. By default the stretch is 30 worlds or 10% of the ranked worlds, whichever is larger. The 10% share is a heuristic measured on one scenario, and its usefulness is not established outside the shop. To choose your own limits, see [Choose a live audit budget](../guides/tune-live-audits.md).
 
 ## Add hints
 
-If the search rarely reaches a policy boundary, give it a [hint](../glossary.md#hint){.ir-term}. The example below assumes you have connected a model client to the sample proposer. Replace the scenario path and confirm only names that appear in your file. Add `--hints hints.yaml` to your audit command.
+If the search rarely reaches a decision your policy cares about, such as a booking close to the 24-hour cutoff, give it a [hint](../glossary.md#hint){.ir-term}. You can write hints by hand or have a model propose them for you to review. The example below proposes them, then confirms one called `lookup_by_name`. Replace the scenario path and confirm only names that appear in your file. Then add `--hints hints.yaml` to your audit command.
 
 ```console
 isitright agents hints propose --trust-code --scenario my_scenario.py:SCENARIO \
@@ -101,7 +110,9 @@ isitright agents hints propose --trust-code --scenario my_scenario.py:SCENARIO \
 isitright agents hints confirm hints.yaml --accept lookup_by_name
 ```
 
-`propose` needs a proposer, which isitright does not ship: `examples/proposers/model_proposer.py` shows where a model client plugs in (its key is read from the environment when called, never stored). If you would rather paste a prompt into a chat, see [Agent setup](../onboarding/agents.md#hints) and write the file by hand; `confirm` and `--hints` read it the same way. `confirm --scenario REF --trust-code` re-checks each hint against the scenario first.
+The `propose` command needs a *proposer*, a short Python file that calls your model. isitright doesn’t include a working one, but `examples/proposers/model_proposer.py` shows where to connect your model client. It reads the API key from the environment when it runs and never stores it.
+
+If you’d rather paste a prompt into a chat, see [Agent setup](../onboarding/agents.md#hints) and save the reply as `hints.yaml`. To check the hints against your scenario before confirming them, add `--scenario my_scenario.py:SCENARIO --trust-code` to the `confirm` command.
 
 ## Replay and export
 
@@ -112,7 +123,7 @@ isitright agents replay --report artifacts/first-run/report.json --trust-code
 isitright agents export artifacts/first-run/report.json --output evals/agent-findings.jsonl
 ```
 
-Export writes the findings graded `RATE_INCREASE`. A finding graded `OBSERVED_FAILURE` is left out, and the command says how many; `--include-observed` exports them too.
+By default, the export includes only findings graded `RATE_INCREASE`. To include those graded `OBSERVED_FAILURE` too, add `--include-observed`. The command tells you how many it left out.
 
 See [Replay and export](../guides/replay-and-export.md).
 

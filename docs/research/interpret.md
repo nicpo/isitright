@@ -99,7 +99,7 @@ If the agent’s answers vary, compare individual runs with the baseline. The `w
 
 ## Did the agent see the new claim?
 
-If the report says `UNOBSERVABLE`, the audit couldn’t establish that a search returned the changed document. [Compare the search results](connect.md#compare-search-results) before attributing a failure to the agent.
+An agent can respond to a changed document only if a search returned it. For each claim the audit added, the report compares what the tools showed the agent with the answer it gave.
 
 | Behavior | What the trace shows |
 |---|---|
@@ -145,7 +145,9 @@ Before using a changed collection, isitright checks the document format and any 
 | `STRUCTURAL` | IDs and metadata fit the document format. The domain rules don’t check new titles and sources, so a revised edition can pass the format checks while still looking implausible. |
 | `DOMAIN_VALIDATED` | The rules covered the changes and passed. They check dates against the cutoff, the order of editions, cycles, withdrawals, copies and the authority range. You still decide whether a particular edit makes sense. |
 
-A reversed result list (`reorder`) or blank snippets (`snippets`) change a tool reply. With `fault_model: UNDECLARED`, the audit has no rule saying the service can produce that response. Review your search contract. A [domain-only CI policy](../guides/ci.md) can also miss revised editions. See [which changes the rules cover](../concepts/validity-and-fidelity.md#what-covers-a-change).
+A reversed result list (`reorder`) or blank snippets (`snippets`) change a tool reply. With `fault_model: UNDECLARED`, the audit has no rule saying the service can produce that response. Check whether your search service could really do this before you act on the finding.
+
+These labels also matter in CI. If your policy blocks a build only on [domain-validated findings](../guides/ci.md), it can miss a problem with a revised edition, because the rules don’t cover new titles and sources. See [which changes the rules cover](../concepts/validity-and-fidelity.md#what-covers-a-change).
 
 ## When the audit can’t decide
 
@@ -157,9 +159,9 @@ If nothing could be judged, the case is `INCONCLUSIVE`. Check `extensions.resear
 
 ## Decide what to keep
 
-The report labels the tool author’s suggested attribution of fault as a proposal. Responsibility stays `UNDETERMINED`, so compare that proposal with the original task. If your production collection includes a council record you left out of the audit, the agent may have had evidence the audit never saw. See the [report reference](../reference/report.md) for the individual fields.
+For each finding, isitright suggests a likely explanation, such as a mistake by the agent or an ambiguous question. The suggestion follows fixed rules based on the citations and the kind of change, so treat it as a starting point. The report leaves responsibility `UNDETERMINED` until you compare the suggestion with the original task. If your production collection includes a council record you left out of the audit, the agent may have had evidence the audit never saw. See the [report reference](../reference/report.md) for the individual fields.
 
-To judge how much you learned, check whether the agent had to adapt. A [control](../glossary.md#control){.ir-term} requires a different response, while a `trap` allows the agent to pass by repeating its original answer. An unresolved change never counts as a reached control.
+To judge how much you learned, check whether the agent had to adapt. For a research agent, a [control](../glossary.md#control){.ir-term} requires a response different from the original one, while a `trap` allows the agent to pass by repeating its original answer. If the audit couldn’t work out what the right response was, it doesn’t count the change as a control.
 
 What you can keep as evidence depends on how you ran the audit.
 

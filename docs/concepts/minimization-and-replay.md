@@ -1,10 +1,10 @@
 # Minimization and replay
 
-You started with three invoices. The audit added a fourth, yet the example it asks you to inspect contains just two. Where did the others go?
+When an audit finds a disagreement, it removes everything you don’t need to see it. In the [SQLite walkthrough](../get-started/sql.md#step-3-explain-the-difference), two queries agree on what customers owe across three invoices. The audit adds a fourth invoice with no recorded payment, and the queries disagree. The example it asks you to inspect contains just two of the four.
 
 ## Minimization
 
-*Minimization* tries to remove details you don’t need to reproduce a disagreement. In the [SQLite walkthrough](../get-started/sql.md#step-3-explain-the-difference), these are the two invoices that remain.
+This process is called *minimization*. These are the two invoices that remain.
 
 | Invoice | Total | Amount paid | Why it matters |
 |---|---:|---:|---|

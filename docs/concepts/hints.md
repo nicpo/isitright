@@ -1,6 +1,6 @@
 # Hints
 
-Suppose the customer asks to cancel their most recent order. Does “most recent” mean the last order placed or the last one paid for? The answer tells the audit which timestamp to vary.
+When a customer asks to cancel their most recent order, “most recent” could mean the last order placed or the last one paid for. The audit needs to know which, so that it changes the right timestamp.
 
 A [hint](../glossary.md#hint){.ir-term} tells the search what matters for this task. In `examples/agents/shop/scenario.py`, the `ordering` hint tells isitright that “most recent” means the greatest `created_at` value in `orders`. The search can then try two orders with the same timestamp.
 

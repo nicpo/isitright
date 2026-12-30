@@ -1,6 +1,6 @@
 # Audit a suite
 
-You have a set of questions your SQL agent answered correctly. Which answers would still be correct if the data changed?
+Your SQL agent answered a set of questions correctly. Some of those answers may be right only for the data you tested.
 
 A *suite* is a collection of query pairs you can check against the same database. isitright runs each pair on changed data and ranks the findings so you can decide what to review first.
 
