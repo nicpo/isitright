@@ -3,7 +3,7 @@
 All notable changes are documented here. The project follows semantic versioning.
 Versions before 1.0 may break the API, the CLI and the report schema.
 
-## 0.9.0.dev0 - Evidence integrity and hardening
+## 0.9.0 - Evidence integrity and hardening
 
 Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by package.
 
