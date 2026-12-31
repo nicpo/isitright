@@ -17,5 +17,6 @@ ROOT = Path(__file__).parents[1]
 
 def test_the_top_changelog_heading_is_the_package_version() -> None:
     text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    heading = re.search(r"^## (\S+)", text, re.MULTILINE)
+    # "Unreleased" collects the entries made since the last release
+    heading = re.search(r"^## (?!Unreleased$)(\S+)", text, re.MULTILINE)
     assert heading is not None and heading.group(1) == isitright.__version__

@@ -2,17 +2,22 @@
 
 The version lives in ``src/isitright/__about__.py`` only; everything else reads it from there (the
 package metadata through hatch, the CLI's ``--version``, the tests). The changelog keeps one heading
-per release, newest first, written ``## X.Y.Z.devN - Title`` while a release is being developed and
-``## X.Y.Z - Title`` once it is released.
+per release, newest first, written ``## X.Y.Z - Title``. Entries made since the last release go
+under ``## Unreleased`` (or under ``## X.Y.Z.devN - Title`` if a development version was started).
 
-    python tools/release.py X.Y.Z                        # release: rename the top heading
-    python tools/release.py X.Y.Z.dev0 --title Title     # start the next version: add a heading
+    python tools/release.py X.Y.Z                        # release
+    python tools/release.py X.Y.Z.dev0 --title Title     # start a development version (optional)
     python tools/release.py X.Y.Z --dry-run              # print the changes, write nothing
+
+A release names those entries: the ``Unreleased`` or development heading becomes
+``## X.Y.Z - Title``, whatever number the development heading had. When the top heading is an
+earlier release, a heading is added above it. The title is ``--title``, else the development
+heading's, else the date. A release also adds an empty ``## Unreleased`` heading on top.
 
 Refused, with nothing written: a version that is not ``X.Y.Z`` or ``X.Y.Z.devN``; a version that is
 not greater than the current one; a version that already has a tag (``vX.Y.Z`` or ``X.Y.Z``); a
-working tree with uncommitted changes; a release whose top changelog heading is not a development
-heading of the same ``X.Y.Z``; a new development version without ``--title``.
+working tree with uncommitted changes; a release that is not greater than the version in the top
+changelog heading; a new development version without ``--title``.
 
 The two files are written together or not at all: each is first written to a temporary file
 beside it, and only then are both put in place. If putting the second in place fails, the
@@ -31,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import datetime
 import difflib
 import os
 import re
@@ -45,6 +51,7 @@ ABOUT = Path("src/isitright/__about__.py")
 CHANGELOG = Path("CHANGELOG.md")
 VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:\.dev(\d+))?$")
 ABOUT_RE = re.compile(r'^__version__ = "([^"]+)"(?=\r?$)', re.MULTILINE)
+UNRELEASED = "Unreleased"
 HEADING_RE = re.compile(r"^## (\S+)(?: - ([^\r\n]*))?(?=\r?$)", re.MULTILINE)
 
 
@@ -121,6 +128,10 @@ def current_version(root: Path) -> Version:
     return Version.parse(match.group(1))
 
 
+def today() -> str:
+    return datetime.date.today().isoformat()
+
+
 def plan(root: Path, version: str, title: str | None = None) -> list[Change]:
     """The changes that set ``version``, or a ``ReleaseError``. Reads only; writes nothing."""
     new = Version.parse(version)
@@ -143,34 +154,35 @@ def plan(root: Path, version: str, title: str | None = None) -> list[Change]:
     if heading is None:
         raise ReleaseError(f"{CHANGELOG.as_posix()} has no '## ' heading")
     top_text, top_title = heading.group(1), heading.group(2)
-    try:
-        top = Version.parse(top_text)
-    except ReleaseError:
-        raise ReleaseError(
-            f"the top heading of {CHANGELOG.as_posix()} names {top_text!r}, not a version"
-        ) from None
-    suffix = f" - {top_title}" if top_title else ""
-    if new.final:
-        if top.final or top.base != new.base:
+    top: Version | None = None  # None: the top heading is "Unreleased"
+    if top_text != UNRELEASED:
+        try:
+            top = Version.parse(top_text)
+        except ReleaseError:
             raise ReleaseError(
-                f"releasing {new} needs a top changelog heading {new}.devN; "
-                f"the top heading is {top_text}"
-            )
-        if title:
-            suffix = f" - {title}"
-        renamed = f"## {new}{suffix}"
-        updated = log[: heading.start()] + renamed + log[heading.end() :]
-    elif not top.final and top.base == new.base:
-        # a later development version of the same release: rename its heading
-        if title:
-            suffix = f" - {title}"
-        updated = log[: heading.start()] + f"## {new}{suffix}" + log[heading.end() :]
+                f"the top heading of {CHANGELOG.as_posix()} names {top_text!r}, not a version"
+            ) from None
+    before, after = log[: heading.start()], log[heading.end() :]
+    eol = "\r\n" if after.startswith("\r\n") else "\n"
+    if new.final:
+        if top is not None and top >= new:
+            raise ReleaseError(f"{new} is not greater than the top changelog heading {top}")
+        if top is not None and top.final:  # nothing was collected under a heading of its own
+            released = f"## {new} - {title or today()}"
+            after = f"{eol}{eol}{heading.group()}{after}"
+        else:  # name the collected entries
+            released = f"## {new} - {title or top_title or today()}"
+        updated = f"{before}## {UNRELEASED}{eol}{eol}{released}{after}"
+    elif top is None or (not top.final and top.base == new.base):
+        # entries already collected, or an earlier development version: rename the heading
+        name = title or top_title
+        if not name:
+            raise ReleaseError(f"starting {new} names a changelog heading: give it a --title")
+        updated = f"{before}## {new} - {name}{after}"
     else:
         if not title:
             raise ReleaseError(f"starting {new} adds a changelog heading: give it a --title")
-        eol = "\r\n" if log[heading.end() : heading.end() + 2] == "\r\n" else "\n"
-        added = f"## {new} - {title}{eol}{eol}"
-        updated = log[: heading.start()] + added + log[heading.start() :]
+        updated = f"{before}## {new} - {title}{eol}{eol}{log[heading.start() :]}"
     changes.append(Change(CHANGELOG, log, updated))
     return changes
 

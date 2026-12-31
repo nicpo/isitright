@@ -95,6 +95,7 @@ def test_a_dry_run_shows_exactly_the_lines_it_would_change_and_writes_nothing(
         '-__version__ = "0.9.0.dev0"',
         '+__version__ = "0.9.0"',
         "-## 0.9.0.dev0 - Hardening",
+        "+## Unreleased",
         "+## 0.9.0 - Hardening",
     ]
     assert "--- a/src/isitright/__about__.py" in out and "+++ b/CHANGELOG.md" in out
@@ -109,11 +110,11 @@ def test_a_release_renames_the_top_heading_and_changes_nothing_else(
     assert run(root, "0.9.0", capsys=capsys)[0] == 0
     assert '__version__ = "0.9.0"\n' in (root / "src/isitright/__about__.py").read_text()
     log = (root / "CHANGELOG.md").read_text()
-    assert log == CHANGELOG.format(top="0.9.0 - Hardening")
+    assert log == CHANGELOG.format(top="Unreleased\n\n## 0.9.0 - Hardening")
     diff = _git(root, "diff", "--numstat")
     assert sorted(diff.split("\n")[:-1]) == [
-        "1\t1\tCHANGELOG.md",
         "1\t1\tsrc/isitright/__about__.py",
+        "3\t1\tCHANGELOG.md",
     ]
 
 
@@ -137,6 +138,54 @@ def test_a_later_development_version_renames_the_heading_and_keeps_its_title(
     assert "## 0.9.0.dev1 - Hardening\n" in (root / "CHANGELOG.md").read_text()
 
 
+TODAY = "2031-02-03"
+
+
+@pytest.mark.parametrize(
+    ("top", "args", "expected"),
+    [
+        # no development version was started: entries are under Unreleased
+        ("Unreleased", (), f"Unreleased\n\n## 0.10.0 - {TODAY}"),
+        ("Unreleased", ("--title", "Agents"), "Unreleased\n\n## 0.10.0 - Agents"),
+        # the development version started was a lower one
+        ("0.9.0.dev0 - Hardening", (), "Unreleased\n\n## 0.10.0 - Hardening"),
+    ],
+)
+def test_a_release_needs_no_development_version_of_the_same_number(
+    tmp_path: Path,
+    capsys: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    top: str,
+    args: tuple[str, ...],
+    expected: str,
+) -> None:
+    monkeypatch.setattr(release, "today", lambda: TODAY)
+    root = make_repo(tmp_path, "0.9.0", top)
+    code, _, err = run(root, "0.10.0", *args, capsys=capsys)
+    assert (code, err) == (0, "")
+    assert (root / "CHANGELOG.md").read_text() == CHANGELOG.format(top=expected)
+    assert '__version__ = "0.10.0"' in (root / "src/isitright/__about__.py").read_text()
+
+
+def test_a_release_over_a_released_heading_adds_one_above_it(
+    tmp_path: Path, capsys: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(release, "today", lambda: TODAY)
+    root = make_repo(tmp_path, "0.9.0", "0.9.0 - Hardening", crlf=True)
+    assert run(root, "0.10.0", capsys=capsys)[0] == 0
+    log = (root / "CHANGELOG.md").read_bytes()
+    added = f"\r\n\r\n## Unreleased\r\n\r\n## 0.10.0 - {TODAY}\r\n\r\n## 0.9.0 - Hardening\r\n"
+    assert added.encode() in log
+    assert b"\n" not in log.replace(b"\r\n", b"")
+
+
+def test_starting_a_version_renames_an_unreleased_heading(tmp_path: Path, capsys: Any) -> None:
+    root = make_repo(tmp_path, "0.9.0", "Unreleased")
+    assert run(root, "0.10.0.dev0", "--title", "Agents", capsys=capsys)[0] == 0
+    log = (root / "CHANGELOG.md").read_text()
+    assert log == CHANGELOG.format(top="0.10.0.dev0 - Agents")
+
+
 @pytest.mark.parametrize(
     ("current", "top", "asked", "message"),
     [
@@ -146,9 +195,9 @@ def test_a_later_development_version_renames_the_heading_and_keeps_its_title(
         ("0.9.0", "0.9.0 - H", "0.8.9", "0.8.9 is not greater than the current version 0.9.0"),
         ("0.9.0", "0.9.0 - H", "0.9.0.dev7", "0.9.0.dev7 is not greater than the current"),
         ("0.9.0.dev2", "0.9.0.dev2 - H", "0.9.0.dev1", "is not greater than the current"),
-        ("0.9.0.dev0", "0.8.0 - H", "0.9.0", "needs a top changelog heading 0.9.0.devN"),
-        ("0.9.0.dev0", "0.9.0 - H", "0.9.0", "the top heading is 0.9.0"),
-        ("0.9.0.dev0", "0.9.0.dev0 - H", "0.10.0", "needs a top changelog heading 0.10.0.dev"),
+        ("0.9.0.dev0", "0.9.0 - H", "0.9.0", "not greater than the top changelog heading 0.9.0"),
+        ("0.8.0", "0.9.0.dev0 - H", "0.8.5", "not greater than the top changelog heading"),
+        ("0.8.0", "Next - H", "0.9.0", "names 'Next', not a version"),
         ("0.8.0", "0.8.0 - H", "0.9.0.dev0", "adds a changelog heading: give it a --title"),
     ],
 )

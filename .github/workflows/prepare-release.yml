@@ -12,8 +12,12 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to release, X.Y.Z (the top changelog heading must be X.Y.Z.devN)"
+        description: "Version to release, X.Y.Z (greater than the current one)"
         required: true
+        type: string
+      title:
+        description: "Changelog title (default: the development heading's, else the date)"
+        required: false
         type: string
       dry_run:
         description: "Dry run: only print the lines the release would change"
@@ -36,6 +40,7 @@ jobs:
       pull-requests: write
     env:
       VERSION: ${{ inputs.version }}
+      TITLE: ${{ inputs.title }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -47,7 +52,7 @@ jobs:
           python-version: "3.12"
 
       - name: Show the lines the release changes (refuses a bad version, a tagged one or an old one)
-        run: python tools/release.py "$VERSION" --dry-run
+        run: python tools/release.py "$VERSION" --title "$TITLE" --dry-run
 
       - name: Stop if the release branch exists
         if: ${{ !inputs.dry_run }}
@@ -63,7 +68,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           git switch -c "release/$VERSION"
-          python tools/release.py "$VERSION"
+          python tools/release.py "$VERSION" --title "$TITLE"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -am "Release $VERSION: set the version"
