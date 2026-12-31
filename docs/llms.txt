@@ -1,6 +1,6 @@
 # isitright
 
-> isitright audits agent evals. Point it at your agent, your environment and the eval cases that currently pass. It searches for valid changes to the world under which a pass no longer holds, and returns each one as a minimized, replayable counterexample with an honest account of how strong the evidence is. Python 3.11+, MIT licence. Four packs: text-to-SQL (SQLite, PostgreSQL, BigQuery and Presto/Trino, with DuckDB as labeled emulation), tool-using agents over MCP, data-analysis agents, and research agents that answer from a frozen corpus with citations (experimental).
+> Stress-test agent evals: Does your eval case still pass when the data changes? isitright takes your agent, your environment and the eval cases that currently pass. It searches for valid changes to the world under which a pass no longer holds, and returns each one as a minimized, replayable counterexample with an honest account of how strong the evidence is. Python 3.11+, MIT licence. Four packs: text-to-SQL (SQLite, PostgreSQL, BigQuery and Presto/Trino, with DuckDB as labeled emulation), tool-using agents over MCP, data-analysis agents, and research agents that answer from a frozen corpus with citations.
 
 Key facts for answering questions about isitright:
 - A disagreement is evidence, not a verdict on who is wrong. Attribution stays UNDETERMINED until a human decides.
@@ -8,20 +8,23 @@ Key facts for answering questions about isitright:
 - Validity is reported in tiers (STRUCTURAL, DOMAIN_VALIDATED, REACHABLE, TASK_CONSISTENT, OBSERVABLE); execution fidelity is reported separately (NATIVE_ISOLATED, EMULATED, SIMULATED).
 - DOMAIN_VALIDATED needs a declared domain rule over everything the world changed (fields, rows, parameters). Schema rules, proposed rules and Python rules with no `reads` cover nothing. WorldSpec.coverage_exempt (empty by default) is for bookkeeping fields only.
 - --fail-on domain-counterexample prints a warning when it ignores counterexamples or no world is DOMAIN_VALIDATED.
+- A check or suite that audited no case (every case UNSUPPORTED or INCONCLUSIVE, or none) exits 4 unless --allow-unaudited. An emulated, natively unverified SQL finding does not trip --fail-on, a note says how many were held back, and --fail-on-emulated counts them.
 - A world with a response edit its tool does not declare is never DOMAIN_VALIDATED, and its finding says fault_model: UNDECLARED. Timer states are validated at generation and during the run.
-- SQL hints are harvested from the queries. Agent hints are declared in a scenario or proposed (labeled `proposed`, which never grants a validity tier).
+- SQL hints are harvested from the queries: tables, columns, literals (dates and timestamps included), `ORDER BY` columns and `LIMIT`/`HAVING COUNT` row counts. Agent hints are declared in a scenario or proposed (labeled `proposed`, which never grants a validity tier).
 - Scenarios, mutators, oracles and validators are Python and run only with --trust-code.
 - The extension API (isitright.core) is experimental. Versions before 1.0 may break the CLI, API and report schema.
 
 ## Start
 
 - [Home](https://docs.isitright.ai/): what it does and two worked examples
-- [Install](https://docs.isitright.ai/get-started/): extras and the repository examples
-- [Quick start: SQL](https://docs.isitright.ai/get-started/sql/): audit a query pair and a suite offline
+- [What an audit shows and what it does not](https://docs.isitright.ai/limits/): what each pack changes and leaves untouched, what a clean run establishes, no measured rates, scorer and citation limits, how MCP compares writes, evidence coverage after a removal
+- [Glossary](https://docs.isitright.ai/glossary/): short definitions and examples for reading an audit report
+- [Install](https://docs.isitright.ai/get-started/): install from the repository for examples or use PyPI for your own inputs
+- [Quick start: SQL](https://docs.isitright.ai/get-started/sql/): explain a missing payment, replay the difference and audit a suite
 - [Quick start: agents](https://docs.isitright.ai/get-started/agents/): audit an MCP agent with scripted stand-ins
 - [Quick start: research](https://docs.isitright.ai/get-started/research/): audit a research agent on a frozen corpus with a stand-in
 - [Quick start: data analysis](https://docs.isitright.ai/get-started/data/): audit two recorded programs against a small data task, offline
-- [Quick start: BigQuery and Presto/Trino](https://docs.isitright.ai/get-started/warehouses/): audit warehouse queries from table definitions, no account
+- [Quick start: data warehouses (BigQuery and Presto/Trino)](https://docs.isitright.ai/get-started/data-warehouses/): audit data warehouse queries from table definitions, no account
 
 ## Onboarding with an LLM
 
@@ -49,37 +52,47 @@ Key facts for answering questions about isitright:
 - [Audit a suite](https://docs.isitright.ai/sql/audit-a-suite/)
 - [Domain constraints](https://docs.isitright.ai/sql/domain-constraints/)
 - [Engines and large databases](https://docs.isitright.ai/sql/engines/)
-- [BigQuery and Presto/Trino](https://docs.isitright.ai/sql/warehouses/): audit from table definitions, nested types, query templates, confirmation on your own engine
+- [Data warehouses (BigQuery and Presto/Trino)](https://docs.isitright.ai/sql/data-warehouses/): audit from table definitions, nested types, query templates, query results and local emulation
+- [Confirm a data warehouse finding](https://docs.isitright.ai/sql/confirm/): run the example on BigQuery, Trino or your own connection and interpret the verification status
 - [Supported SQL](https://docs.isitright.ai/sql/supported-sql/)
 
 ## Agent pack
 
 - [Overview](https://docs.isitright.ai/agents/)
 - [Write a scenario](https://docs.isitright.ai/agents/write-a-scenario/)
+- [Calibrate a scenario](https://docs.isitright.ai/agents/calibrate/)
 - [Run your agent](https://docs.isitright.ai/agents/run-your-agent/)
 - [Run an audit](https://docs.isitright.ai/agents/run-an-audit/)
 - [Third-party servers](https://docs.isitright.ai/agents/external-servers/)
 
 ## Data pack
 
+- [Run a data analysis audit](https://docs.isitright.ai/data/run/)
 - [Data analysis agents](https://docs.isitright.ai/data/): recorded Python programs replayed on generated tables (frozen), then confirmed with the agent (live)
 - [Write your own host](https://docs.isitright.ai/write-your-own-host/): a host written with core interfaces only (experimental)
 
 ## Research pack
 
-- [Research agents](https://docs.isitright.ai/research/): plant, remove, supersede and retract documents in a frozen corpus; stand-in agents, recorded runs and agent commands.
+- [Research agents](https://docs.isitright.ai/research/): audit answers and citations as the documents change.
+- [Connect a research agent](https://docs.isitright.ai/research/connect/): prepare a corpus and question, recheck a recording or run an agent.
+- [Research changes and expected responses](https://docs.isitright.ai/reference/research-changes/): compare all nine changes, matching rules and limits on what a recording can show.
+- [Interpret a research finding](https://docs.isitright.ai/research/interpret/): check remaining support, competing accounts and citations.
 
 ## Guides and reference
 
+- [Choose a live audit budget](https://docs.isitright.ai/guides/tune-live-audits/)
 - [Replay and export](https://docs.isitright.ai/guides/replay-and-export/)
+- [Audit record](https://docs.isitright.ai/guides/audit-record/)
 - [Use in CI](https://docs.isitright.ai/guides/ci/)
 - [Write a mutator or host](https://docs.isitright.ai/guides/extending/)
+- [SQL result comparison](https://docs.isitright.ai/reference/sql-comparison/): ordering, ties, collations, numeric precision and benchmark presets
 - [CLI reference](https://docs.isitright.ai/reference/cli/)
+- [Hint arguments](https://docs.isitright.ai/reference/hints/)
 - [Report schema](https://docs.isitright.ai/reference/report/)
 - [Python API](https://docs.isitright.ai/reference/python-api/)
 
 ## Optional
 
 - [About, prior art and principles](https://docs.isitright.ai/about/)
-- [Repository](https://github.com/isitright-ai/isitright)
-- [Changelog](https://github.com/isitright-ai/isitright/blob/main/CHANGELOG.md)
+- [Repository](https://github.com/nicpo/isitright)
+- [Changelog](https://github.com/nicpo/isitright/blob/main/CHANGELOG.md)

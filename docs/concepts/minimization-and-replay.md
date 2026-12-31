@@ -1,76 +1,56 @@
 # Minimization and replay
 
-A raw counterexample can be a database with thousands of rows or an agent run with dozens of calls.
-Nobody can review that. isitright shrinks every finding and makes it reproducible before it reports it.
+When an audit finds a disagreement, it removes everything you don’t need to see it. In the [SQLite walkthrough](../get-started/sql.md#step-3-explain-the-difference), two queries agree on what customers owe across three invoices. The audit adds a fourth invoice with no recorded payment, and the queries disagree. The example it asks you to inspect contains just two of the four.
 
 ## Minimization
 
-Minimization is **delta debugging**: remove pieces of the changed world and keep a removal only if the
-disagreement survives and the world stays valid. It works on atoms (rows, records), and every step
-re-checks validity, so the result is still a world that could exist.
+This process is called *minimization*. These are the two invoices that remain.
 
-| [Subject](subjects.md) | What shrinks | Result |
-|---|---|---|
-| A query (`ARTIFACT`) | The whole world: first drop everything the queries do not reference, then shrink the background rows | Typically two or three rows, small enough to read |
-| A live agent (`AGENT`) | The *[mutation](worlds-and-mutations.md#mutations) path*: the list of changes that produced the world, usually one to three | The fewest changes that still make the agent fail |
+| Invoice | Total | Amount paid | Why it matters |
+|---|---:|---:|---|
+| 3 | 80 | 10 | Both queries count the outstanding 70. |
+| 4 | 100 | `NULL` | Only the agent’s query includes the extra 100. |
 
-An agent only sees what it queries, so shrinking the background of an agent's world would change what
-it reads and add noise. Agent minimization is also noisy: each candidate path is judged by repeated
-runs and a smaller path is kept only when a statistical test says it still fails. It costs runs, so it
-is off by default (`--minimize`). A run that errored, could not be judged or was refused by the budget is no observation of that test: it counts toward the run limit only, and a candidate with too few judged runs is undecided (`INSUFFICIENT_JUDGED`), so the path stays unminimized. A candidate whose validity could not be established (`INDETERMINATE_WORLD`) is not run either, and nothing is claimed to be minimal after meeting one. A step the budget ended keeps the runs it used (`OUT_OF_RUNS`).
+The audit tries removing rows and checks the difference again. It can keep this smaller example because both queries still run, their values still differ and the rows still pass the required checks. It doesn’t promise that no smaller example exists.
 
-A smaller world is not worth weaker evidence. When the counterexample found is [`DOMAIN_VALIDATED`](validity-and-fidelity.md#what-covers-a-change), minimization keeps it so: rows of a table no rule says anything about stay (removing them would be a change nothing checked), and a step that would lose the tier is refused. The reproducer can be larger for it, and the minimization record says `kept_domain_tier: true`. A counterexample that is only `STRUCTURAL` is minimized without that condition. The same holds for a live agent's mutation path: one change can be what makes a rule examine another (a retraction flag and the rewritten text), so a shorter path that would lose the tier is not shown and the finding stays on the world found.
-
-The [SQL quick start](../get-started/sql.md) shows it: a four-row counterexample reduced to two rows.
+If the original finding earned `DOMAIN_VALIDATED`, the smaller one must keep that tier. Even deleting an unrelated row is a change that needs [coverage](validity-and-fidelity.md#what-covers-a-change). When `kept_domain_tier` is true, that requirement can explain why more rows remain than you expected.
 
 ## One world per finding
 
-A finding is about one world, and everything in it is built from that world: the diff, the validity
-tiers, the run counts, the reproduction result, the replay artifact and the export. Minimization may
-not change what the evidence is about.
+The records, outputs, validity checks and replay instructions should describe the same example. In the JSON report, `world_fingerprint` identifies that world and `built_from` records which world supplied each part of the evidence. The [report format](../reference/report.md#one-world-per-finding) checks that they agree.
 
-- A SQL query pair keeps a smaller world only if its difference is of the kind that was found: the
-  candidate errors, the row counts differ, or the counts agree and the values or columns differ. A removal that
-  turns one disagreement into another is not kept. If the minimized world does not reproduce when it
-  is rerun, the finding shows the world the search found.
-- For a warehouse, the shown world is the one the native engine confirmed. If only the larger world
-  differs natively, that world is shown and the minimized one is attached as emulated and unverified.
-- A live agent's minimal mutation path is run as a world of its own (`--trials` runs and, after a
-  failure, fresh baseline pairs, as for any searched world). It replaces the searched world in the
-  finding only if it fails and, when the searched world's paired test decided a rate increase, its own
-  paired test decided one too. Otherwise the finding stays on the searched world and the minimization
-  record says why the minimal path is not shown.
-- The mutations named in a finding are the ones with a surviving effect in the shown world; an edit
-  another mutation overwrote does not count. If none has (minimization removed the rows they edited,
-  so the world differs from the base by an absence), `mutation_path` is empty, the headline describes the
-  change that is left and says which mutation caused it is undetermined, and the path that produced the
-  world found is kept as provenance under `minimization.searched_path` (not a replay recipe: replay and
-  export use the shown world). See [which mutations a finding names](../reference/report.md#which-mutations-a-finding-names).
+| Audit | When does the smaller example work? |
+|---|---|
+| SQL | The same kind of disagreement survives. A query error can’t replace a difference in values. If only the larger example reproduces on the target data warehouse, check that confirmed example. |
+| Data analysis | The disagreement survives on the remaining rows. A mean based on one known amount may still need your review. [Set a row count](../data.md#constraints) if the task requires more data. |
+| Tool-using agent | A shorter sequence of changes still exposes the mistake when the agent runs again. If the original had a rate increase, the shorter version must establish one too. |
+| Research | The smaller collection preserves the reason for the finding. Removing support can change what the agent should say, so the audit [checks the expected response again](../reference/research-changes.md). |
 
-Each finding records the fingerprint of the world it shows and, for each part, the fingerprint of the
-world that part was built from; the report model refuses a finding where they differ. See
-[the report schema](../reference/report.md#one-world-per-finding).
+??? note "Why the report kept a longer path"
+
+    For tool-using agents, `--minimize` is optional because it uses additional runs. The audit tests subsets of the changes and checks each remaining change individually before claiming the path is minimal. It uses the baseline failure rate, bounded between 5% and 50%, to account for occasional failures.
+
+    Too few judged runs (`INSUFFICIENT_JUDGED`), uncertain validity (`INDETERMINATE_WORLD`) or an exhausted budget (`OUT_OF_RUNS`) can prevent a decision. If the shorter path is tested as a separate world, look at `minimization.adopted` or `minimization.not_adopted` to see which evidence the audit kept.
+
+    A change can also disappear because a later edit overwrote it or the affected row was removed. The `mutation_path` lists changes whose effects remain, so it can be empty. The original search path in `minimization.searched_path` explains how the search got there. [Read how mutations are named](../reference/report.md#which-mutations-a-finding-names).
 
 ## Replay
 
-Replay answers "can I see this fail again, without trusting the search?"
+A [replay](../glossary.md#replay){.ir-term} checks saved evidence without repeating the search. What gets repeated depends on the pack.
 
-- **SQL:** rebuilds the minimized world on the recorded engine from the concrete rows in the report
-  and checks that both queries produce the recorded outputs.
-- **Agents:** re-executes the recorded tool calls against the simulated service, in the world recorded
-  with the run, and checks the final state and verdicts match. It does not call your agent.
+| Saved finding | What replay checks |
+|---|---|
+| [SQL](../get-started/sql.md) | Rebuild the database from the saved rows and compare both query outputs. |
+| [Tool-using agent](../get-started/agents.md#step-5-replay-and-export-the-finding) | Repeat the recorded calls against the simulated service and compare the final state and verdicts. For a third-party server, recheck the saved state and trace. |
+| [Recorded data program](../get-started/data.md#step-4-replay-and-export) | Run the saved calculations on the changed files and check both answers. |
+| [Research](../get-started/research.md) | Recheck the saved evidence offline. A built-in agent can run again. A live agent won’t be called. |
 
-Replay works from the concrete minimized world, **not from a random seed**. A seed reproduces a search
-only as long as the search code is unchanged; a concrete world reproduces the finding forever.
+If you’ve changed your agent, run a new audit to test the fix. Replaying the old calls can tell you why the original run failed even when the updated agent would choose different calls.
 
 ## Export as an eval case
 
-Every counterexample can be exported as a new [eval case](../guides/replay-and-export.md#export) in the pack's format (a fixture database with
-both queries; a world with its task, trace and verdict). One audit then leaves behind a regression
-test per finding. See [Replay and export](../guides/replay-and-export.md).
+Once you’ve checked the expected outcome, [export the finding](../guides/replay-and-export.md#export) to keep it as a regression case. For the shop walkthrough, use `--include-observed` because the audit recorded a failure without establishing a higher failure rate. [Hold out some examples](../guides/replay-and-export.md#hold-out-cases-and-audit-again) so you can check a fix on cases you didn’t use to develop it.
 
 ## Reproducibility
 
-A report records the seed, configuration, hashes of the inputs, the mutation path and the replay
-artifact. Timing fields vary between runs; every other field is deterministic for a fixed database,
-configuration, seed, package version and engine version.
+Keep the report and replay files together. A seed guides another search, while replay starts from the saved world. Changes to an engine, a tool’s matching rules or the service can still change the result. If a replay differs, check the recorded versions and the [reason replay gives](../guides/replay-and-export.md#replay).

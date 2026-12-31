@@ -1,57 +1,82 @@
 # Use in CI
 
-isitright can fail a build when an audit finds evidence strong enough to act on. The default policy
-never fails.
+You can run an audit in continuous integration (CI) and have it block a change when it finds a problem. By default it won’t. For example, the [invoice suite](../sql/audit-a-suite.md) checks three SQL queries on changed versions of a small database, called [worlds](../glossary.md#world){.ir-term}. It finds problems with two of them, and the job still passes. To block the change, choose a failure policy.
 
 ## Policies
 
-| Pack | Flag | Fails (exit code 3) when |
+Try this from the repository root after [creating the example database](../get-started/sql.md#1-create-a-database). The command writes a report and exits with `3` because at least one counterexample passes the domain checks.
+
+```console
+isitright sql suite \
+  --database example.sqlite \
+  --cases examples/sqlite/cases.jsonl \
+  --constraints examples/sqlite/constraints.yaml \
+  --output-dir artifacts/domain-counterexample \
+  --fail-on domain-counterexample \
+  -q
+```
+
+| Value of `--fail-on` | What blocks the build | Invoice suite exit |
 |---|---|---|
-| SQL | `--fail-on domain-counterexample` | A counterexample finding of a [`COUNTEREXAMPLE_FOUND`](../concepts/evidence.md#divergence_status) case is itself [`DOMAIN_VALIDATED`](../concepts/validity-and-fidelity.md#validity-tiers), whatever the case's other worlds were |
-| SQL | `--fail-on any-counterexample` | Any `COUNTEREXAMPLE_FOUND` |
-| Agents | `--fail-on invariant-violation` | A finding graded `RATE_INCREASE` involves an invariant violation |
-| Agents | `--fail-on any-finding` | A finding graded `RATE_INCREASE` (the same as `rate-increase`) |
-| Agents, research, data (live) | `--fail-on rate-increase` | A paired test decided a higher failure rate: status `COUNTEREXAMPLE_FOUND` (research also accepts `any-counterexample`, which means the same for a live agent) |
-| Agents, research, data (live) | `--fail-on observed-failure` | Also a failure observed on a world that ran and was not found invalid, with no rate decision: status `OBSERVED_FAILURE` |
-| Both | `--fail-on none` (default) | Never |
+| `none` (default) | No finding blocks it. Input errors and unaudited suites still matter. | `0` |
+| `domain-counterexample` | A counterexample whose own world is [domain validated](../concepts/validity-and-fidelity.md#what-covers-a-change). | `3` |
+| `any-counterexample` | Any eligible counterexample, even if your rules don’t cover the change. | `3` |
 
-`domain-counterexample` can only act on findings whose world is [`DOMAIN_VALIDATED`](../concepts/validity-and-fidelity.md#what-covers-a-change), which needs rules that cover what changed. When counterexamples were found and none is, or no assessed world is, the command prints a `WARNING` to standard error, keeps your policy and its exit code, and suggests `any-counterexample`. It applies to `sql check`, `sql suite` and the data and research commands.
-
-An **emulated** SQL finding that no native run verified never fails CI. A finding that PostgreSQL
-confirmed (`verified_on: NATIVE_ISOLATED`) may. A divergence that does not reproduce natively is an
-emulation artifact and does not count. `--no-verify-native` turns verification off, and then
-emulated findings never fail.
+If you select `domain-counterexample` and see a warning that no qualifying world was validated, check your rules. The command keeps your policy. It won’t automatically broaden it.
 
 ### Live-agent gates
 
-**The default is `--fail-on none`.** Completing an audit never fails CI just because it found evidence.
-A rate-based gate is something you choose.
+The [shop example](../get-started/agents.md) shows why the policy matters. The agent cancelled an order on a tie, but the audit ran out of budget before it could establish a higher failure rate.
 
-A live-agent finding has one of two grades. `RATE_INCREASE`: a paired sequential test decided that the world
-fails more often than the baseline. `OBSERVED_FAILURE`: a judged run failed on a mutated world that ran and was
-not found invalid, and no test decided a higher rate. Both are shown in the report. The gates keep them apart:
-
-| Choose | When | Fails (exit 3) on |
+| If you want to block a build when… | Choose | Does the shop finding count? |
 |---|---|---|
-| `--fail-on rate-increase` (recommended for generated-world CI) | You want a build to fail only on a supported change in the failure rate | A decided `RATE_INCREASE`. One failed run of an agent that fails at random does not break the build |
-| `--fail-on observed-failure` (stricter) | Zero tolerance, or a fixed regression set that must never fail | Any finding, an observation included |
-| `--fail-on any-finding`, `--fail-on invariant-violation` (agents), `--fail-on any-counterexample` (research) | As before 0.9 | Only a rate increase (an observation never trips them); `invariant-violation` narrows it to findings that involve an invariant |
-| `--fail-on none` (default) | | Never |
+| A paired test establishes a higher failure rate | `--fail-on rate-increase` | No |
+| Even one eligible run fails | `--fail-on observed-failure` | Yes |
+| A paired test establishes a higher failure rate, and the finding breaks an invariant | `--fail-on invariant-violation` (agent pack only) | No |
 
-`agents run`, `research check` and `data audit` take these options. A world marked `NOT_ASSESSED` was not
-validated (a fixed world without a validator): a gate on it rests on the world as run, and the report says so.
-The shared vocabulary across all four packs, with aliases, is N10.
+If you wrote a world by hand and supplied no validation function, the report marks it `NOT_ASSESSED`. The policy can still block a build because of it, so check for yourself that those records could occur.
+
+<span id="one-policy-for-equivalent-evidence"></span>
+
+### The same policy in each pack
+
+The same choice can have a different name in another pack. A blocked build always exits with `3`.
+
+| Pack | Count a rate increase | Count a lone observed failure | Require domain validation |
+|---|---|---|---|
+| Agents | `rate-increase` or `any-finding` | `observed-failure` | Unavailable |
+| Research | `rate-increase` or `any-counterexample` | `observed-failure` | `domain-counterexample` |
+| Live data analysis | `rate-increase` or `any-counterexample` | `observed-failure` | `domain-counterexample` |
+
+For a deterministic research case, `any-counterexample` also counts a disagreement without a rate test. With `domain-counterexample`, the counterexample itself must pass domain validation. A lone observed failure won’t trigger that policy.
+
+The `data check` command audits recorded programs and has no `--fail-on` option. Read its report even when it exits with `0`.
+
+## Runs that audited nothing
+
+If every case is `UNSUPPORTED` or `INCONCLUSIVE`, or the suite is empty, SQL, research and data audits exit with `4`. A mixed suite with at least one audited case follows your policy. Check the skipped count too.
+
+If you expect a suite to be empty or impossible to audit, add `--allow-unaudited` and the command will follow your ordinary policy instead. It doesn’t hide other mistakes, so a bad path or an invalid option still returns `2`. The `agents run` command uses different codes, listed below.
+
+## Emulated findings
+
+A SQL result found in DuckDB can depend on the translation. By default, an unverified emulated finding stays out of the policy count. To include it, add `--fail-on-emulated` alongside the policy. With `--fail-on none` the extra flag alone has no effect.
+
+PostgreSQL verification runs by default unless you pass `--no-verify-native`. For BigQuery, Trino and PrestoDB, [set up confirmation](../sql/confirm.md) with `--confirm`. A confirmed finding counts automatically. A difference that disappears on the native engine is an emulation artifact. If the summary says the finding wasn’t confirmed, check the verification status to distinguish a different native result from a timeout or missing connection.
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
-| `0` | Completed |
-| `1` | Internal error; a replay that did not reproduce; or `INCONCLUSIVE` from `agents run` or from `sql check` on PostgreSQL or DuckDB (a SQLite check that is `INCONCLUSIVE` exits `0`) |
-| `2` | Invalid input, including no valid world, or `--max-money` with an agent that reports no cost |
+| `0` | Completed, and the policy (default `none`) did not trigger |
+| `1` | Internal error; a replay that did not reproduce; `INCONCLUSIVE` from `agents run` |
+| `2` | Invalid input, including no valid world in `agents run`, or `--max-money` with an agent that reports no cost |
 | `3` | The opt-in `--fail-on` policy triggered |
+| `4` | No case was audited (every case `UNSUPPORTED` or `INCONCLUSIVE`, or no cases), unless `--allow-unaudited` |
 
 ## SQL suite on every change
+
+In this GitHub Actions example, replace the database, cases and constraints paths with your own. The upload runs even if the policy blocks the build, so reviewers can inspect `suite_report.md` and [replay a case](replay-and-export.md).
 
 ```yaml
 name: sql-audit
@@ -65,34 +90,19 @@ jobs:
         with: {python-version: "3.12"}
       - run: pip install isitright
       - run: >
-          isitright sql suite --database data/shop.sqlite --cases evals/shop.jsonl
-          --constraints rules/shop.yaml --output-dir artifacts/sql-audit
+          isitright sql suite
+          --database data/shop.sqlite
+          --cases evals/shop.jsonl
+          --constraints rules/shop.yaml
+          --output-dir artifacts/sql-audit
           --fail-on domain-counterexample -q
       - if: always()
         uses: actions/upload-artifact@v4
         with: {name: sql-audit, path: artifacts/sql-audit}
 ```
 
-!!! warning "Reports and agent logs can hold secrets"
-    An `agents run` output directory holds `agent.log` (the agent's stdout and stderr) and the
-    recorded traces for every run. The agent command runs with the job's environment, so a log can
-    contain tokens the agent printed or a tool echoed. Do not upload that directory as a public or
-    widely readable artifact without checking it, and prefer uploading `report.md` and `report.json`.
-
-Upload the report directory whether or not the job fails, so a reviewer can open `suite_report.md`
-and [replay](replay-and-export.md) the counterexample.
+Only upload artifacts to a location approved for the data in them. Reports can contain private rows. Agent traces and `agent.log` may also include credentials echoed by a tool.
 
 ## Live agents in CI
 
-A live-agent audit costs money and is noisy. If you run one in CI:
-
-- set `--max-money`, `--max-runs` and `--max-seconds` so a bad day cannot run away (since 0.9 the default run
-  stopping rule waits for 10% of the ranked worlds, so a quiet search goes on longer than before and costs more
-  runs unless these are set);
-- use `--worlds fixed` or a pinned list of `--world` ids for a stable regression check, and
-  generated worlds on a schedule rather than on every pull request;
-- prefer `--fail-on rate-increase` for generated worlds: it needs a paired test. For a pinned list of
-  worlds that must never fail, `--fail-on observed-failure` is the stricter gate. `invariant-violation`
-  narrows the rate-increase gate to findings that involve an invariant.
-
-Replay exported [eval cases](replay-and-export.md#export) offline in CI instead: `rerun_eval_case` calls no agent and costs nothing.
+Use fixed worlds or pinned `--world` IDs on pull requests when every run must meet the same expectation. Schedule generated worlds separately and [budget for paired runs](tune-live-audits.md) if you choose `rate-increase`. To check saved traces without paying for another agent run, [replay them offline](replay-and-export.md#replay).

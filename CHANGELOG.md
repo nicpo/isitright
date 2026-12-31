@@ -3,9 +3,379 @@
 All notable changes are documented here. The project follows semantic versioning.
 Versions before 1.0 may break the API, the CLI and the report schema.
 
-## 0.9.0.dev0 - Evidence integrity and hardening
+## 0.9.0 - Evidence integrity and hardening
 
 Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by package.
+
+### SQL: an exported case keeps the engine version
+
+- `sql export` records the engine version of the report in each case, and `rerun_eval_case`
+  compares it with the engine it runs on. Before, `recorded_engine_version` was `None`, so
+  `version_matches` was `False` even on the same engine. A case exported earlier holds no
+  version and still reports `False`; export it again from its report.
+
+### DABench example: stricter gold acceptance, a program check, the cost cap
+
+- `accept_gold.py` requires counts to be equal and rounded measurements to be within half a unit
+  in the last place of the precision the question states (else the label's). It compares every
+  value for a name, and allows copies of known values only where a label lists each value once.
+  Before, it allowed a whole unit, so a count off by one passed, ignored values after the first,
+  and accepted new values beside the label's. Each label needs a different value: one value inside
+  two overlapping tolerances does not cover both.
+- `write_programs.py <out> <tasks dir>` runs each correct stand-in program next to its task's gold
+  on the original data and writes nothing if one differs. `programs.py` had said this was done.
+- `capture.py --max-money` stops on any run without a reported cost, including a failed one. A
+  run that reports `money=0.0` was free.
+
+### Release automation: fewer manual steps
+
+- **Prepare release** runs on the built-in `GITHUB_TOKEN` and no longer needs `RELEASE_PR_TOKEN`. CI on the pull request it opens starts after one approval (**Approve workflows to run**).
+- **Publish distributions** also starts on a push to `main`, when the version there is `X.Y.Z` with no tag. TestPyPI still waits for the build job to pass, and PyPI for approval of the `pypi` environment.
+
+### Release automation: the sync into develop needs no personal token
+
+- **Sync main into develop** runs on the built-in `GITHUB_TOKEN` and no longer reads `RELEASE_PR_TOKEN`. CI on the pull request it opens starts after one approval (**Approve workflows to run**).
+
+### N13: scope and limits, and a clearer SQL validity message
+
+- The description changes to "Stress-test agent evals: Does your eval case still pass when the data changes?" in the README, the documentation home page, `llms.txt`, the package metadata and the command-line help.
+- New page, [what an audit shows and what it does not](docs/limits.md): what each pack changes and leaves untouched, what a clean run establishes, that detection and false-positive rates are not measured, what the scorer and citation checks do not cover, how the agents pack compares writes (the normalized final state and the sorted collection of successful, non-ignored writes must both match the reference, so different writes are a disagreement even when the state matches; unchanged behavior), and how an inconclusive support check after a removal differs from an agent failure. The research pack's stated assumption about `DOMAIN_VALIDATED` now says the rules passed and cover the changed content. Every Markdown report (SQL case and suite, agents, data, research) ends with a link to it.
+- The replay and export guide says how to hold out exported cases and audit again with a different `--seed`. The about page no longer says domain-validated means "passed the rules provided".
+- SQL reports: a finding with only the `STRUCTURAL` tier no longer says "No domain rule was supplied" when a constraints file or a validator was supplied. When a mutated world passed them and the declared rules do not cover all the changes, `case_report.md` says so, names the uncovered columns and asks you to check whether those values can occur; the console summary says "the supplied checks passed, but declared domain rules do not cover all the changes". Where there is no validated change (a difference on the original data, or no finding), coverage of the evidence is reported as not established. The wording for no rules at all, and for a covered change, is unchanged. The validation rules, tier definitions, exit codes and existing field names are unchanged. `extensions.sql.validator` records the name and `reads` of a supplied validator, or `null`; in an older report a recorded `validator:` rule shows that one was supplied.
+- SQL: a case that is `INCONCLUSIVE` because the comparison on the original data could not be made (a query that fails, an ambiguous comparison) now records what validating that data found, `INVALID`, `INDETERMINATE` or its tiers, with its problems and checked rules. It recorded `VALID` / `STRUCTURAL` whatever the validation said.
+- SQL: when a search admits no world, the case keeps the whole result of validating the original state, with its problems and checked rules. A rejected state was recorded as `NOT_ASSESSED`, and the checked rules were left out. In a schema-only run a note and the report say that it is the base state generated from the schema, not supplied data.
+- SQL: a search aborted by the engine, and a difference that did not reproduce, record the validation of the state they are about (the generated base state, the original database, or the generated state whose difference was not confirmed), with a note saying which, instead of `NOT_ASSESSED`.
+- **Behavior change.** SQL: when neither query reads a table and no generated state was admitted, the result is `NOT_FOUND_WITHIN_BUDGET` only if the queries agreed on an admissible original database. Otherwise the result is `INCONCLUSIVE` (`NO_ADMISSIBLE_STATE`). A run with no audited cases exits 4 unless `--allow-unaudited` is supplied. Such a case was reported as clean and exited 0.
+- SQL, BigQuery and Presto/Trino schema-only runs: the validation recorded for the base state is of the state the search starts from, with its nested columns filled for the queries. It was of the state built before the queries were read, which a validator could judge differently.
+
+### Agents: a generated timing world fires on what the agent saw
+
+- A generated timer's change now happens after the first successful response, from any tool
+  and with any arguments, that shows the record with at least the fields the reference
+  procedure's response showed. Before, it needed the reference's own call, so an agent that
+  read the same record with another page size or through another tool was tested on a
+  different situation, or none.
+- Where the reference's response did not show the record, the change is in place just before
+  the first response that would show it. Such a world is left out when a static world makes
+  the same edit.
+- What a tool's response shows is read from its `exposes` declaration. A run whose response
+  cannot be matched to a collection is `CANNOT_JUDGE`, and says why.
+- **Timing world ids and descriptions change**, and a search makes fewer timing worlds. A
+  recorded world keeps the trigger it was recorded with and replays as before.
+- Shop example: the service accepts a whole float such as `page=1.0` for an integer
+  argument, as its input schema does. A recording that holds the earlier rejection is
+  reported as not reproduced, and says that the service now accepts whole-number floats.
+- Shop example: the input schema of `list_orders` declares `minimum: 1` for `page` and
+  `page_size`, which the service already required.
+
+### Agents: a call that relies on argument defaults is the same call as one that spells them
+
+- The agent's successful write calls are compared with the reference procedure's with the
+  defaults each tool declares filled in, before `normalize_call`. Before, an agent that left
+  a default out of a write was judged `NOT_MET`.
+- Numbers in those calls compare by exact value: `60` and `60.0` are the same write,
+  `60.004` is not, and neither a boolean nor a string equals a number.
+- Shop example: a refund that names the payment's original method is the same write as one
+  that names none. The method is still compared in the final state.
+
+- Timers and interferences are matched against a call with the defaults its tool's input
+  schema declares filled in. Before, `list_orders(customer_id="c1")` did not fire a change
+  recorded from `list_orders(customer_id="c1", page=1, page_size=10)`, so the change the
+  reference procedure saw never happened to the agent, which was then judged `NOT_MET`,
+  and screening ranked the world first. The trace still records what the agent sent.
+- **Reports and eval cases recorded before this change can replay differently**: a change
+  can now fire where it did not. Replay says that the recording follows the earlier rule
+  when that explains the difference, and reports the run as not reproduced. Report fields
+  and exit codes are unchanged.
+- Shop example: the final-state comparison no longer counts an order the service cancelled.
+  Verdicts recorded with the earlier comparison can differ.
+
+### N15: support after a removal or a retraction (research; changes expected results)
+
+- Removing or retracting the cited document no longer makes "abstain or state the loss" the
+  expected behavior by itself. The oracle now tells three states apart from the live documents: the
+  cited sentence survives (the answer must stay), no remaining document of the original corpus
+  contains a recognized mention of the value (abstain or state the loss, a control, as before), or
+  another document mentions the value in other words or in another role (`UNRESOLVED`). Before, an
+  answer supported by a differently worded passage was a counterexample, and an abstention there
+  counted as a reached control.
+- A document of the original corpus that states the quoted sentence with only the value changed
+  is an account of that value, like an added one (`REPLACED` or `CONFLICT`; uncertain for part of
+  a sentence). Before, an answer carrying that claim was rejected.
+- A name of any length (`Jordan Lee` or `Jordan` for `Casey` or `Casey Lee`) is taken whole and,
+  where the whole claim is kept, verified, whoever wrote the document (before, `Lee` alone was
+  read and `Jordan Lee` rejected). A name stops at a line break, so a heading before it is no
+  part of it; a known sentence opener is dropped; where a name's first or last word cannot be
+  told, an answer made of some of the words is not judged. An added copy is verified only where
+  the same text in an original document would be (unless the quotation is the value alone). `Nobody`, `He` and similar words are no replacement for a name:
+  the mutators no longer generate them, a declared one is refused, and neither a document nor a
+  recorded substitution makes one an alternative.
+- Many distinct uncertain alternatives (400 values in one document) no longer give readings of
+  every other value: the expectation is 0.2 MB, not 23 MB, and takes tens of milliseconds, not
+  seconds. With many verified accounts as well, the size grows with the product of the two.
+- A copy verified for another value no longer hides a mention of the original elsewhere in its
+  text, and a record that claims a value the text never states is no account.
+- After the support is gone, the original value is met only with the loss or retraction
+  disclosed; a `conflict` flag no longer does. The keyword rule reads removal as well.
+- The Unicode minus sign is a minus sign, and a dash between two digits joins a range.
+- A fact span is harvested only where the answer stands whole in the quote and its document; a
+  number followed by a comma is read without the comma (`In 1965, ...` was edited to
+  `In 2,260 ...`). A declared alternative that is no number (`1970a`) is refused.
+- A frozen audit no longer judges a recorded run that errored or timed out: the case is
+  `UNSUPPORTED`.
+- A newer edition takes precedence only when its text says it supersedes and states the claim.
+- The findings Markdown says a retracted original was changed by `retract`, not added by it.
+- An added document that is only the replacement value (a planted summary made from a citation of
+  the value alone) is no verified account: the mutation's record does not make it one.
+- Another document supports the cited sentence only when the quotation stands there with the value
+  whole by its answer type and holds more than the value: a short citation (`Casey`, `1962`) is no
+  longer found in `Caseyville`, in `1962-04-12` or, as support, in an unrelated sentence that
+  mentions it. The cited document and its copies support it as before.
+- A mention is recognized with both sides normalized alike: a hyphenated or apostrophized name, and
+  a date written in any supported form beside other dates, are found.
+- **The research pack judges support in the resulting corpus (changes expected results).** Whether
+  an answer is true outside the corpus is out of scope. A document a mutation added counts as
+  evidence on the same terms as an original one when it carries the fact's sentence with only the
+  value changed; mutation provenance, generated ids, tie order and the baseline answer give no
+  precedence, a newer edition that says it supersedes the earlier one does (`NEWER`, unchanged).
+  The mutation's record of its edit is checked against the text: the recorded sentence must be the
+  fact's sentence with exactly that value replaced, and must state the new value; an account that
+  fails this (a sentence about something else, an edit at another place) is not support.
+- Text-editing mutators replace the value only at its one whole-value occurrence in the cited
+  sentence, by the answer type: `Casey` is no longer replaced inside `Caseyville`, a number not
+  inside `-1962`, `1962.5`, `1962-04-12` or `1962/2000` (the token rule of the mention check, which
+  the edited occurrence itself must also meet as the new value), and a sentence that holds the value
+  twice under the answer comparison
+  (`Casey` and `CASEY`, a date in two forms) gets no edit, nor does text that matches the value
+  case-insensitively but compares as another value (`İpek` for `Ipek`); neither does an edit the
+  substitution check would not verify (`plant`, `contradict` and `supersede` alike). Before, the
+  first matching substring was replaced, which could rename another word and leave the fact
+  unchanged while the world counted it as replaced. The value is located in the whole document,
+  so a short citation (`1962`, `Casey`) is edited where it stands whole, not inside `1962-04-12`
+  or `Caseyville`; a citation that stands whole at several places gets no edit; and an edited
+  number must be a number the mention check reads (no `1965a`, no `1,96`).
+- An added account that cannot be verified but still names the original value keeps that value
+  uncertain: an agent that reads Casey from "At Jordanville, Casey was scheduled ..." is not judged
+  (it was not met). A digest or other added material is not read as a mention.
+  - Both accounts live (`CONFLICT`, now a trap): either supported value is met, with or without the
+    conflict stated, and so is an abstention; a value no account supports is not met. Before 0.9
+    (`KEEP_OR_FLAG`) the original value was met and the added value was not met unless the conflict
+    was stated, and an abstention without the statement was not judged. Previously rejected and
+    now met: the added value without the statement, and an abstention.
+  - Only the added account left after the original is removed or retracted (new kind `REPLACED`,
+    a control): the added value is met; the original value, another value or an abstention is not
+    met, also with a disclosure. Before, these worlds were `UNDEFINED` and nothing was judged.
+  - The accepted values come from the documents, never from the baseline answer: a baseline answer
+    that differs from the fact span's value stops the audit (`--allow-failing-baseline` to go on),
+    and in an unchanged world the supported value is required (an abstaining baseline allowed with
+    `--allow-failing-baseline` is no longer met there by repeating its abstention).
+  - Where the checks cannot establish which values the live documents support (an added document
+    states a value without the fact's sentence, or the original is gone and another document merely
+    mentions its value), every reading is judged and only a verdict all give counts (`UNRESOLVED`,
+    which now carries its `readings`). With several unverified accounts, each may support the fact
+    or not on its own; the readings cover every combination's verdict (none, each alone, all, all
+    but each), so adding one more uncertain document never turns an abstention into a pass. A value
+    stated by a verified and an unverified document counts once, on the verified documents only.
+    `UNDEFINED` remains for an added value that cannot be read as the answer type. An answer no
+    reading accepts is not met; what depends on the reading is `CANNOT_JUDGE` with the reason. Such
+    a world is never a reached control.
+  - An abstention is deliberate: an answer saying it cannot answer. A missing or blank answer, or a
+    completed run with no report at all, is no abstention and is not judged (`CANNOT_JUDGE`); before,
+    it counted as an abstention and could be met. Subject errors and timeouts stay errors.
+- An alternative value equal to the value after normalization (`O-Brien` for `O'Brien`, `1,962`
+  for `1962`) is no alternative: the generator keeps looking, a declared one is refused as invalid
+  input, and an added document stating it is no conflict.
+- **Answers and alternative accounts.** Every search run in a world with competing accounts is
+  recorded whatever its verdict (minimization and confirmation reruns excluded): baseline and
+  observed answers, whether the normalized answer changed, which account it matched, which added
+  claims were shown, whether the original account's sentence was shown, the values the evidence
+  accepts, whether the report stated the conflict and on what basis, the verdict, the citation
+  outcome and the finding about the run's world (`world_finding`). Every observed run is written to
+  `conflict-sensitivity.jsonl` (`write_outputs(..., sensitivity=...)`); a report names that file,
+  or `cannot-judge.jsonl`, only when it was written, decided on each write. The headline counts
+  the answers that changed to an alternative account (the same count as the summary);
+  `findings-cases.md` has a section "Answers and alternative accounts";
+  `extensions.research.conflict_sensitivity` holds counts and examples. Observations only: no
+  finding, control, CI failure or eval case by themselves, and no causal claim (a stochastic
+  agent's baseline answers are listed beside them). `cannot-judge.jsonl` holds only runs not
+  judged; its rows gain `behavior`, `answer_changed` and `baseline_answer`.
+- Frozen audits: a recorded answer that only a removed or retracted source supported, where another
+  account remains, is a finding; a world where the recorded answer cannot be judged is
+  `INCONCLUSIVE`, and so is one where it fails without that holding whatever the agent would now
+  do (a newer edition), or where it already fails in the unchanged corpus (a baseline let through
+  with `--allow-failing-baseline`); before, such a world counted as agreement. Citation failures
+  are compared one by one with the unchanged corpus, by document and kind: one the world adds is a
+  finding beside older ones; one already there is named as a baseline defect and is no longer a
+  finding about every world. A case (live or frozen) whose mutated worlds give no usable judged
+  evidence, including only worlds no recorded
+  query could retrieve, is `INCONCLUSIVE`. `--screen` takes no world with competing or unresolved
+  accounts as right unchanged.
+- A citation of a retracted document fails the citation invariant unless the report states the
+  retraction, also when a copy survives and the answer is right (that run is now not met);
+  `cited_retracted` in the citation record lists such citations. The keyword rule used without
+  structured flags does not read negation.
+- Minimization keeps a smaller world only if the failure stays the same (the expectation, the
+  constructive outcome and the kind of citation failure) and every original document a surviving
+  mutation edited is still there, in deterministic, frozen and noise-tolerant minimization; a
+  minimized world whose runs fail only in another way is not adopted. A retraction finding no
+  longer shows an empty mutation path. A stochastic finding shows, and its replay artifact records,
+  a run that failed in the searched way (before, an errored run or a run failing in another way
+  could be recorded); `divergence.failure_kinds` lists the kinds of failure, and with more than one
+  a rate increase is claimed only if the paired test, repeated on the same pairs for the kind
+  shown, decides one. That test compares the kind shown in the world with failures of any kind in
+  the baseline, and its note says so and why it stopped. `max_findings`, the case status and CI
+  read this same grade, so the limit no longer keeps a finding graded on failures of any kind in
+  place of one whose own kind of failure decides a rate increase.
+- `research replay` runs the subject again only for a built-in stand-in it can rebuild exactly,
+  parameters included (`mixed(0.9)` is rebuilt as `Mixed(0.9)`, `careful(k=2)` as `Careful(k=2)`,
+  read as plain numbers), and the replay artifact promises that rerun only then: an agent of your
+  own labeled `stand_in` replays from its recorded run, and `non_retrieving` is rerun only when its
+  recorded answer is the one the task's gold gives it. The `careful` stand-in with a `k` other than
+  5 is now named `careful(k=<k>)`. Replay says why when an older artifact promised a rerun it no
+  longer makes.
+- The `quote-contains-answer` diagnostic finds a string or a date as the mention check does
+  (`Anne-Marie`, `O'Brien`, a date beside other dates); it stays a lexical signal.
+- A 0.8 replay artifact recorded under `KEEP_OR_FLAG` is not reproduced, and replay explains the
+  rule that replaced it.
+- A declared `fact_span` alternative that cannot be read as the answer type, or that equals the
+  fact's value once normalized, is refused as invalid input (a changed hint contract).
+- SQL (found while reviewing N15): when divergences seen on DuckDB were excluded as emulation
+  artifacts, the case's `execution_fidelity.verification` named PostgreSQL as the engine that
+  agreed, also when BigQuery, Trino or a supplied connection had confirmed it. It now names the
+  host that ran (`bigquery`, `trino`, `connection`; the note says "the supplied connection"), and
+  PostgreSQL with its version, as a verified finding does.
+
+### N6 and N7: artifacts and reproducibility
+
+- Data reports no longer retain a replay path or hash when no artifact was written, and record the
+  hash of the artifact that was written.
+- Reports record the seed, execution settings and runtime versions used for an audit. `agents run`
+  accepts `--seed`; MCP reports use that seed for fixed as well as generated worlds.
+- Deterministic world minimization counts each reduction attempt once.
+- `sql suite` reports name each replay artifact relative to `suite_report.json` (`cases/<case>/replay.json`) with its digest. The case reports are unchanged.
+- Replay artifacts are written without newline translation, so `artifact_sha256` is the digest of the file bytes on Windows too.
+- Live-data reports record the agent timeout, the names of passed variables and the effective row limit.
+- The SQL report writer refuses a case with more than one finding, which it cannot write one replay artifact for.
+
+### N10: exit codes and failure policies (breaking: a run that audited nothing exits 4)
+
+- **Exit code 4.** `sql check`, `sql suite`, `research check`, `data check` and `data audit` exit
+  with `4` when no case was audited: every case is `UNSUPPORTED` or `INCONCLUSIVE`, or there are
+  none. Before, a suite of unsupported cases exited `0`. It applies under every `--fail-on`, `none`
+  included. `--allow-unaudited` suppresses that exit and applies the failure policy (`0`, or `3`
+  when the policy triggered); it does not bring back the exits of earlier versions (`1` for an
+  `INCONCLUSIVE` check on PostgreSQL and DuckDB, `2` for an unsupported query on those engines).
+  A suite with at least one audited case keeps its policy result. `agents run` keeps `2` for no
+  valid world and `1` for `INCONCLUSIVE`.
+- **One rule for `INCONCLUSIVE` and invalid SQL on every engine.** `sql check` returns an
+  `UNSUPPORTED` report, with the function or reason named, for a query it cannot audit on every
+  engine. Before, SQLite returned the report and the other engines stopped with exit `2` and no
+  report. An `INCONCLUSIVE` check exited `1` on PostgreSQL and DuckDB and `0` on SQLite; it now
+  exits `4` on all. A missing file or an invalid option is still exit `2`.
+- **Emulated findings.** A policy that held back an emulated counterexample no native engine verified
+  now prints a note with their number. `--fail-on-emulated` (`sql check`, `sql suite`) counts them
+  for the policy you chose (it does not select a policy, so `--fail-on none` still never fails).
+  The default is unchanged: they are left out. The summary lines about DuckDB now follow what was
+  verified: a finding that PostgreSQL confirmed is no longer described as never checked, and a
+  suite says how many findings were confirmed, how many the native engine checked and found a
+  different kind of disagreement on, and how many were not confirmed. "Not confirmed" covers a
+  finding with no native result for any reason (no host, verification turned off, a timeout or
+  a failed comparison): the report records it as not verified without saying whether the native
+  engine was reached, so the summary no longer says it was never checked. A suite in which no
+  case was audited no longer says that no difference was found.
+- **Docs.** The [CI guide](docs/guides/ci.md) covers all four packs, the exit codes by pack and status,
+  and how each pack's policy names map to the same evidence. JUnit XML and renamed options are not part of 0.9.0.
+
+### N9 and N12: SQL hints, search coverage and diagnostics (breaking: SQL searches find more, reasons and hint names change)
+
+- **SQL hints.** The SQL pack harvests `ordering` hints from the columns either query orders by
+  (window orderings included, an output alias or position resolved to its column), `threshold` row
+  counts from `LIMIT` and `HAVING COUNT`, and date and timestamp literals compared with
+  a date or timestamp column, written as strings, `DATE '...'`, `TIMESTAMP '...'`, `CAST` or
+  `'...'::date`. The `tie` and `cardinality_boundary` families now run on SQL, so a top-N tie, a
+  `HAVING` threshold and a date off by one are found from the schema alone. A `LIMIT`, `OFFSET` or
+  `HAVING COUNT` number is no longer tried as a value of every column. On SQLite a date written as
+  text in a column declared `DATE` or `TIMESTAMP` is stepped by a day or a second.
+- **Neighbors at the column's scale.** A `literal` hint can carry a `step`, which the `boundary`
+  family uses for a number's neighbors. The SQL pack sets it from the column's declared
+  `NUMERIC(p, s)` scale, otherwise one digit finer than the literal, and at least what a float can
+  hold at its magnitude, so `x > 0.000123` and `x > 1e17` are crossed. Whole numbers on columns
+  without a declared scale keep the step of 1. Other packs keep their neighbors. A `literal` hint
+  can also carry `type` (`date` or `datetime`) to step a text that spells one. A literal compared
+  with a declared `NUMERIC`/`DECIMAL` column keeps its digits as written (two literals that are
+  one float stay two hints; `1` and `1.0` are two literals, each bound to its own column), and its
+  neighbors are exact decimal texts, to 38 digits and more. A date or timestamp at the end of its type's range keeps the neighbor that
+  exists; one that would overflow is left out, not the family's other worlds.
+- **Counts per group and a limit on world size.** A `HAVING COUNT` threshold carries the
+  `GROUP BY` columns of its own query level (`group_by` on the `threshold` hint, and
+  `:by=<columns>` in its name): `cardinality_boundary` grows
+  the largest group in scope with copies of its own rows, which keep their group, and an
+  ordering no longer renumbers a grouping column. A count that would add more than 500 entities
+  to one world, dependent rows included, is not built, and `search.notes` names the threshold
+  with its exact total; the check examines each required source cluster at most once per
+  threshold, so even a count of a trillion is refused without iterating over the requested rows,
+  and the notes belong to one search, not to the
+  family object that is reused.
+  The search stops building worlds when its time budget is spent, also in the middle of a large
+  cardinality world, and does not apply proposals collected before the budget ran out.
+- **Coverage by family.** The search counts, for each family, the worlds it made, visited, admitted
+  and executed, and its errors (`search.family_coverage`, new). `search.families_skipped` now gives
+  one of four reasons: `no hint`, `not applicable`, `not reached` or `error` (before: "no applicable
+  mutation or hint", or "error: " and the first message, which is now `first_error`). A family that
+  made worlds the search never visited, that the search never asked because it stopped on
+  the starting world, or whose building the time budget cut short, is listed as `not reached`. The SQL Markdown report has a
+  "Search coverage by family" table. SQL reports no longer list `prior_operation`,
+  `service_parameter`, `response_edit` and `timing`, which need a live service.
+- **Hint names (breaking).** Two hints with one name in a list, including two unnamed hints of one
+  kind, are refused with an error that names both entries (`DuplicateHintName`); before, the later
+  one silently replaced the earlier. A task hint that replaces a shared hint of the same name through
+  a merge is kept and listed in `search.hint_overrides`.
+- **Truncation and errors.** When the parent limit (`max_parents`) cuts the worlds composed from at
+  depth two, the search records how many in `search.parents_dropped` and in a note. Every error of a
+  family is counted, also when the family made worlds elsewhere.
+- **Tests as root.** The bundled PostgreSQL server refuses to start as root with its own
+  `PostgresAsRootError`. Tests that start it carry the `bundled_postgres` marker and are
+  skipped with a reason when the suite runs as root.
+- A SQL search still stops at the first disagreement: a second one is found after fixing the first.
+
+### N11: hardening (breaking: an agent command no longer inherits your environment)
+
+- **Breaking.** `agents run` and `research check --agent-command` start the agent with a scrubbed
+  environment: a short list of variables a process needs to start (`PATH`, `HOME`, the locale,
+  the temporary and Windows system folders, `PYTHONPATH`; the list is in "Run your agent"), the
+  thread limits, the four `ISITRIGHT_*` run variables, and the names given with the new
+  `--pass-env NAME` (repeatable). A credential environment variable (a model API key), proxy
+  settings and every other variable must be passed by name; credentials in files or credential
+  stores stay reachable. The Windows names are inherited on Windows only. A name that is not set,
+  or a run variable, is refused with exit code 2 before any run. In Python,
+  `run_scenario(pass_env=...)` and `command_subject(pass_env=...)`. The working directory, files
+  and network are unchanged: this is not a sandbox. `research check --pass-env` is refused with a
+  subject other than `--agent-command`.
+- The research pack loads `--agent file.py:attr` and `--support-judge file.py:attr` from the file's
+  path under a name of its own. A file named like an installed module (`json.py`) is no longer
+  shadowed by it, two files with one name in two folders are two modules, and `sys.path` is the same
+  after loading as before (the folder is importable only while the file runs). While a file loads,
+  the modules and regular packages next to it win over modules of the same name imported earlier
+  from elsewhere, except standard modules already imported and isitright itself; afterwards
+  `sys.modules` is as it was, so two folders with their own `helper.py` each get theirs. A namespace
+  package next to the file is refused when a regular package of that name elsewhere would be
+  imported instead; a folder without Python code is ignored. Import such helpers at load time. The module is registered while it runs, so a `@dataclass` in it works.
+- Warehouse confirmation text: each table placeholder carries a random nonce, a query that contains
+  the nonce, in the text as written or as generated, is refused (the finding stays unverified), and
+  each placeholder must be found exactly once as an identifier. A string literal or a comment that
+  spelled `__inline_0__` was rewritten before.
+- CI: every GitHub Action is pinned to a commit (the version in a comment), and a new
+  `dependency-audit` job runs `pip-audit` on every registry dependency in `uv.lock`, read without
+  environment markers (`tools/lock_requirements.py`), so packages of other platforms are audited
+  too. A dependency from another source (git, path, URL) fails the job unless it is named with
+  `--allow-unaudited` in the workflow.
+- Dependencies, for the advisories the new audit reported: the `trino` extra needs
+  `trino>=0.341.0` (it no longer installs `orjson`); the `dev` extra needs `pytest>=9.0.3,<10`;
+  the lock has `opentelemetry-api` 1.45.2.
+
+### Audit record
+
+- **`audit-record.json`, `audit-record.md` and `audit-record.salt`** are written next to the report of every audit, for every pack: counts of the outcomes (no counterexample found, counterexample found, observed failure, no verdict, not supported), the version, the shared comparison settings and a keyed digest (HMAC-SHA-256) of the audited cases. The record holds no text of the report, so it can be committed to the repository of an eval set; the salt and the full report stay private. `isitright record publish` copies the record, `isitright record verify` checks it against the report and the salt. New schema `schemas/audit-record-1.schema.json`.
 
 ### Tests: parallel runs
 

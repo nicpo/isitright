@@ -109,6 +109,7 @@ def test_order_policy_and_duplicate_multiplicity() -> None:
     assert duplicate.findings[0].mutation_path[-1].family in {"duplicate", "boundary", "missing"}
 
 
+@pytest.mark.bundled_postgres
 @pytest.mark.skipif(not HAS_DUCKDB, reason="optional DuckDB dependency not installed")
 def test_suite_ranks_findings_and_keeps_unsupported_cases() -> None:
     cases = [
@@ -162,11 +163,12 @@ def test_suite_cli_and_replay(tmp_path: Path) -> None:
             str(cases),
             "--output-dir",
             str(output),
+            "--no-verify-native",  # the unverified path, whether or not PostgreSQL is installed
         ],
     )
     assert result.exit_code == 0, result.output
     assert "C [1/1]" in result.output
-    assert "not been checked on PostgreSQL" in result.output
+    assert "not confirmed on PostgreSQL" in result.output
     report = output / "cases" / "0001-boundary" / "case_report.json"
     assert report.is_file()
     assert (output / "suite_report.md").is_file()
@@ -175,6 +177,7 @@ def test_suite_cli_and_replay(tmp_path: Path) -> None:
     assert "Reproduced both query outputs" in replay.output
 
 
+@pytest.mark.bundled_postgres
 @pytest.mark.skipif(not HAS_POSTGRES, reason="optional PostgreSQL dependencies not installed")
 def test_native_suite_and_native_replay() -> None:
     suite = check_suite(
@@ -281,6 +284,7 @@ def test_report_invariants_and_replay_validation() -> None:
         )
 
 
+@pytest.mark.bundled_postgres
 @pytest.mark.skipif(not HAS_DUCKDB, reason="optional DuckDB dependency not installed")
 def test_check_cli_findings_and_fail_policy(tmp_path: Path) -> None:
     schema = tmp_path / "schema.sql"

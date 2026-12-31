@@ -1,4 +1,3 @@
-# Proposed fixture: pending owner review
 """Gold programs for the selected InfiAgent-DABench questions (see select_tasks.py).
 
 Written by the author of the pack under test from the question text, the constraints text

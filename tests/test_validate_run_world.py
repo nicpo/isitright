@@ -51,13 +51,14 @@ CLASSIFIED = {
     "gb5cd29b5_prior_operation",
     "g825b998f_tie",
     "g20b31313_boundary+split",
-    "gcde4988a_timing",
+    "g28ece2d5_timing",
     "g46e669ce_duplicate+boundary",
     "g66ad1d2f_key_collision",
     "gb5c0e178_service_parameter",
     "g4ea206b6_representation+boundary",
-    "gf4a390ef_timing",
-    "g072a77f2_timing",
+    "gdcf4d642_timing",
+    # was a timing world whose change the reference never saw happen: the static world's repeat
+    "g8ec5255d_reference_swap",
     "g9fd7b719_response_edit",
     "gaddfec16_response_edit",
     "g291a934c_prior_operation+boundary",
@@ -414,6 +415,7 @@ def test_a_run_in_a_world_a_timer_made_invalid_is_not_judged(
     monkeypatch.setenv("SHOP_AGENT_MODE", "careless")
     out = tmp_path / "out"
     report = mcp_audit.run_scenario(
+        pass_env=["SHOP_AGENT_MODE"],
         scenario_ref=SHOP_REF,
         agent_command=SHOP_AGENT,
         output_dir=out,
@@ -519,6 +521,7 @@ def test_a_finding_from_an_undeclared_response_edit_has_its_own_heading(
     monkeypatch.setenv("SHOP_AGENT_MODE", "careless")
     out = tmp_path / "out"
     report = mcp_audit.run_scenario(
+        pass_env=["SHOP_AGENT_MODE"],
         scenario_ref=SHOP_REF,
         agent_command=SHOP_AGENT,
         output_dir=out,
@@ -675,14 +678,25 @@ def test_the_research_minimization_checks_each_subset(monkeypatch: pytest.Monkey
         )
 
     monkeypatch.setattr(research_audit, "minimize_path_noisy", capture)
+    from isitright.core.oracles import Outcome
+    from isitright.packs.research.oracle import Expect
+
+    # the searched failure minimization reproduces (only the fields its signature reads); a
+    # finding always has one, and minimization is captured here before any run compares with it
+    failure = SimpleNamespace(
+        expectation=SimpleNamespace(kind=Expect.KEEP),
+        constructive=SimpleNamespace(outcome=Outcome.NOT_MET),
+        invariant=SimpleNamespace(outcome=Outcome.MET, messages=[]),
+        citation_defects=(),
+    )
     audit._minimize(
         audit.base,
         SimpleNamespace(stochastic=True),  # type: ignore[arg-type]
         None,  # type: ignore[arg-type]
         [],
         None,
-        None,
         Budget(),
+        failure,  # type: ignore[arg-type]
     )
     empty = World(audit.base.state.evolve(collections={"documents": ()}))
     assert seen["valid"](audit.base) is ValidityStatus.VALID
@@ -731,6 +745,7 @@ def test_a_run_with_an_interference_that_breaks_its_worlds_rules_is_not_judged(
     monkeypatch.setenv("SHOP_AGENT_MODE", "careless")
     out = tmp_path / "out"
     report = mcp_audit.run_scenario(
+        pass_env=["SHOP_AGENT_MODE"],
         scenario_ref=reference,
         agent_command=SHOP_AGENT,
         output_dir=out,

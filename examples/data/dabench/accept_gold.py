@@ -1,11 +1,21 @@
-# Proposed fixture: pending owner review
 """Accept a gold program only if it reproduces the benchmark's recorded answer.
 
 For each built task, run the gold program through the data host on the unmutated data and compare
-each of the benchmark's ``common_answers`` with the program's answer of the same name, under the
-declared tolerance (the decimals the question asks for). Every question whose gold does not
-reproduce is listed with what differs: that is a result (the gold, the label or the question may
-be wrong), not something to hide. Writes ``gold_acceptance.json``.
+each of the benchmark's ``common_answers`` with the program's values of the same name:
+
+- a label written without a decimal point is a count and must be equal;
+- a label written with a decimal point is a rounded measurement: the gold value must be within half
+  a unit in the last place of the precision the question states for that answer, else of the
+  label's own decimals;
+- all the values for a name are compared. Where the label's values are distinct, each needs a
+  different gold value, and the gold may hold further values that match a label, and no other
+  value. Where the label repeats a value, the gold holds as many values, matched one to one;
+- names the gold reports and the label lacks are not judged (a label lists only some of the
+  answers a question asks for); they are listed as ``unchecked_names``.
+
+Every question whose gold does not reproduce is listed with what differs: that is a result (the
+gold, the label or the question may be wrong), not something to hide. Writes
+``gold_acceptance.json``.
 
     python accept_gold.py <dabench data dir> <tasks dir> <out json>
 """
@@ -17,14 +27,21 @@ import sys
 from pathlib import Path
 
 from isitright.packs.data.audit import AuditConfig, DataAudit
-from isitright.packs.data.comparison import DataComparator, normal_name, to_value
+from isitright.packs.data.comparison import (
+    AnswerPolicy,
+    DataComparator,
+    decimals_named,
+    decimals_per_answer,
+    normal_name,
+    to_value,
+)
 from isitright.packs.data.task import load_task
 
 
-def label_answers(pairs: list[list[str]]) -> dict[str, list[object]]:
-    grouped: dict[str, list[object]] = {}
+def label_answers(pairs: list[list[str]]) -> dict[str, list[str]]:
+    grouped: dict[str, list[str]] = {}
     for name, value in pairs:
-        grouped.setdefault(normal_name(name), []).append(to_value(value))
+        grouped.setdefault(normal_name(str(name)), []).append(str(value))
     return grouped
 
 
@@ -42,7 +59,76 @@ def flatten(answer: object, out: dict[str, list[object]]) -> None:
 
 
 def decimals_of(text: str) -> int:
-    return len(text.split(".")[1]) if "." in text else 0
+    number = text.strip().rstrip("%")
+    return len(number.split(".")[1]) if "." in number else 0
+
+
+def stated_decimals(question: str, name: str) -> int | None:
+    """The decimals the question states for one answer: those attached to its name, else the only
+    number of decimals the question names at all."""
+    resolved = decimals_per_answer(question)
+    if name in resolved:
+        return resolved[name]
+    named = decimals_named(question)
+    return named[0] if len(named) == 1 else None
+
+
+def matches(label: str, actual: object, stated: int | None) -> bool:
+    expected = to_value(label)
+    if isinstance(expected, float):
+        if "." not in label:  # a count
+            policy = AnswerPolicy(abs_tol=0.0, rel_tol=0.0, basis="a count is exact")
+        else:
+            places = decimals_of(label) if stated is None else stated
+            policy = AnswerPolicy(
+                abs_tol=0.5 * 10.0**-places,
+                rel_tol=0.0,
+                ulps=2,
+                basis=f"half a unit in decimal place {places}",
+            )
+    else:
+        policy = AnswerPolicy(text="normalized")
+    return DataComparator(policy).compare(expected, actual).matches
+
+
+def each_has_its_own(labels: list[str], values: list[object], stated: int | None) -> bool:
+    """Whether every label can be matched with a value no other label is matched with."""
+    owner: dict[int, int] = {}
+
+    def place(i: int, seen: set[int]) -> bool:
+        for j, value in enumerate(values):
+            if j not in seen and matches(labels[i], value, stated):
+                seen.add(j)
+                if j not in owner or place(owner[j], seen):
+                    owner[j] = i
+                    return True
+        return False
+
+    return all(place(i, set()) for i in range(len(labels)))
+
+
+def differences_for(
+    name: str, labels: list[str], have: list[object], stated: int | None
+) -> list[str]:
+    """What keeps the gold's values for one name from reproducing the label's."""
+    if labels == [""] and have == [[]]:
+        return []  # the label's empty answer is an empty list here
+    if len(labels) == 1 and len(have) == 1 and isinstance(have[0], list):  # "a, b" for a list
+        wanted = sorted(v.strip() for v in labels[0].split(",") if v.strip())
+        if wanted == sorted(map(str, have[0])):
+            return []
+    if len({str(to_value(v)).casefold() for v in labels}) < len(labels):
+        # a label that repeats a value lists every one: as many values, matched one to one
+        if len(labels) == len(have) and each_has_its_own(labels, have, stated):
+            return []
+    else:
+        # a repeated value is one observation: it cannot stand for two labels that overlap
+        distinct = [value for i, value in enumerate(have) if value not in have[:i]]
+        if each_has_its_own(labels, distinct, stated) and all(
+            any(matches(v, value, stated) for v in labels) for value in have
+        ):
+            return []
+    return [f"{name}: labels {labels}, gold {have}"]
 
 
 def accept(data: Path, tasks: Path) -> list[dict[str, object]]:
@@ -71,53 +157,18 @@ def accept(data: Path, tasks: Path) -> list[dict[str, object]]:
             continue
         got: dict[str, list[object]] = {}
         flatten(run.answer()[0], got)
-        wanted = label_answers([[str(n), str(v)] for n, v in labels[qid]])
+        wanted = label_answers(labels[qid])
         differences = []
         for name, values in wanted.items():
-            have = got.get(name)
-            if have is None:
+            if name not in got:
                 differences.append(f"{name}: not in the gold answer")
                 continue
-            if values == [""] and have == [[]]:
-                continue  # the label's empty answer is an empty list here
-            if (
-                len(values) == 1
-                and isinstance(values[0], str)
-                and have
-                and isinstance(have[0], list)
-            ):
-                same = sorted(v.strip() for v in values[0].split(",")) == sorted(map(str, have[0]))
-                if not same:
-                    differences.append(f"{name}: label {values[0]!r}, gold {have[0]!r}")
-                continue
-            if len(values) > 1:  # repeated names (per group): the order of groups is not specified
-                wanted_set = sorted(map(str, values))
-                got_set = sorted(map(str, have))
-                # a label may list only the distinct values of a repeated answer
-                subset = len(wanted_set) < len(got_set) and set(wanted_set) <= set(got_set)
-                if wanted_set != got_set and not subset:
-                    differences.append(f"{name}: labels {wanted_set}, gold {got_set}")
-                continue
-            for expected, actual in zip(values, have, strict=False):
-                if isinstance(expected, float):
-                    places = max(
-                        decimals_of(str(v)) for n, v in labels[qid] if normal_name(str(n)) == name
-                    )
-                    comparator = DataComparator(
-                        task.policy.__class__(
-                            abs_tol=10.0**-places * 1.0000001, rel_tol=0.0, basis="label decimals"
-                        )
-                    )
-                else:
-                    comparator = DataComparator(task.policy.__class__(text="normalized"))
-                outcome = comparator.compare(expected, actual)
-                if not outcome.matches:
-                    differences.append(f"{name}: label {expected!r}, gold {actual!r}")
-            if len(have) < len(values):
-                differences.append(f"{name}: gold gives {len(have)} values, label {len(values)}")
+            stated = stated_decimals(task.question, name)
+            differences += differences_for(name, values, got[name], stated)
         entry.update(
             status="ACCEPTED" if not differences else "NOT_REPRODUCED",
             differences=differences,
+            unchecked_names=sorted(set(got) - set(wanted)),
             gold_answer=run.answer()[0],
             library_versions=run.versions,
         )

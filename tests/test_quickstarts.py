@@ -1,9 +1,10 @@
-"""The data and warehouse quick starts print what they say they print.
+"""The documented examples print what they say they print.
 
 Each ``console`` block that starts with ``isitright`` and is followed directly by a ``text``
 block is run on the repository's example files, in order, in one temporary directory; every
 line of the text block must be a line the command printed, in the same order (a block may leave
-lines out, but may not invent or reorder them). Paths are compared with forward slashes and
+lines out, but may not invent or reorder them). A trailing ASCII ellipsis marks a shortened
+headline, checked against the start of the printed line. Paths are compared with forward slashes and
 non-ASCII characters as ``?``, so the pages read the same on every platform. A page that drifts from
 the code fails here.
 """
@@ -70,8 +71,18 @@ def check_page(page: Path, tmp_path: Path) -> int:
         position = 0
         for line in map(normal, expected):
             try:
-                position = printed.index(line, position) + 1
-            except ValueError:
+                if line.startswith("Counterexample found: ") and line.endswith("..."):
+                    position = (
+                        next(
+                            i
+                            for i in range(position, len(printed))
+                            if printed[i].startswith(line[:-3])
+                        )
+                        + 1
+                    )
+                else:
+                    position = printed.index(line, position) + 1
+            except (ValueError, StopIteration):
                 pytest.fail(
                     f"{page.name}: the page shows a line the command did not print, or out of "
                     f"order:\n  {line}\nafter: {command}\nprinted:\n" + "\n".join(printed)
@@ -84,8 +95,10 @@ def test_the_data_quick_start_prints_what_the_page_shows(tmp_path: Path) -> None
     assert check_page(ROOT / "docs" / "get-started" / "data.md", tmp_path) == 3
 
 
-def test_the_warehouse_quick_start_prints_what_the_page_shows(tmp_path: Path) -> None:
-    assert check_page(ROOT / "docs" / "get-started" / "warehouses.md", tmp_path) == 8
+def test_the_warehouse_examples_print_what_the_pages_show(tmp_path: Path) -> None:
+    assert check_page(ROOT / "docs" / "get-started" / "data-warehouses.md", tmp_path) == 2
+    assert check_page(ROOT / "docs" / "sql" / "data-warehouses.md", tmp_path) == 6
+    assert check_page(ROOT / "docs" / "sql" / "confirm.md", tmp_path) == 1
 
 
 def test_the_pairs_are_found_and_a_drifted_line_is_caught(tmp_path: Path) -> None:
@@ -106,3 +119,63 @@ def test_a_console_block_with_prose_between_it_and_the_output_is_not_a_pair(
         "```console\nisitright --version\n```\n\nSome words.\n\n```text\nx\n```\n", encoding="utf-8"
     )
     assert pairs(page) == []
+
+
+def test_invoice_coverage_and_slice_examples(tmp_path: Path) -> None:
+    """Run the documented invoice checks and slice in an isolated directory."""
+    sql = ROOT / "docs" / "sql"
+    rules = (sql / "domain-constraints.md").read_text(encoding="utf-8")
+    subprocess.run(
+        [sys.executable, str(ROOT / "examples/sqlite/create_database.py"), "invoices.sqlite"],
+        cwd=tmp_path,
+        check=True,
+    )
+    yaml = (ROOT / "examples/sqlite/constraints.yaml").read_text(encoding="utf-8")
+    assert yaml.rstrip() in rules
+    lines = yaml.splitlines()
+    assert lines[-1].strip().startswith("amount_paid:")
+    (tmp_path / "partial.yaml").write_text("\n".join(lines[:-1]) + "\n", encoding="utf-8")
+    commands = re.findall(r"^isitright sql check .*?(?=\n```)", rules, re.M | re.S)
+    for command, folder, tier in zip(
+        commands,
+        ("covered", "partial"),
+        ("STRUCTURAL, DOMAIN_VALIDATED", "STRUCTURAL"),
+        strict=True,
+    ):
+        run(command.replace("\\\n", " "), tmp_path)
+        report = (tmp_path / "artifacts" / folder / "case_report.md").read_text(encoding="utf-8")
+        assert f"| Validity | `{tier}` |" in report
+        assert f"| `{tier}` |" in rules
+        assert "amount_paid)=70.0]" in report and "amount_paid)=170.0]" in report
+
+    engine_page = (sql / "engines.md").read_text(encoding="utf-8")
+    match = re.search(r"^(isitright sql slice .+?)\n```\n\n```text\n(.+?)\n```", engine_page, re.M)
+    assert match
+    assert match[2] in run(match[1], tmp_path)
+
+
+def test_research_bridge_walkthrough(tmp_path: Path) -> None:
+    """Check the bridge commands and distinguish findings from alternative answers."""
+    import json
+
+    page = ROOT / "docs" / "get-started" / "research.md"
+    assert check_page(page, tmp_path) == 4
+    for folder, controls, acknowledged in (
+        ("out", "NOT_DISCRIMINATING", False),
+        ("out-careful", "DISCRIMINATING", True),
+    ):
+        output = tmp_path / folder
+        case = json.loads((output / "report.json").read_text(encoding="utf-8"))["cases"][0]
+        assert case["controls"]["status"] == controls
+        records = (output / "conflict-sensitivity.jsonl").read_text(encoding="utf-8").splitlines()
+        changes = [row for line in records if (row := json.loads(line))["answer_changed"]]
+        assert len(changes) == 2
+        assert all(row["acknowledged_conflict"] is acknowledged for row in changes)
+    findings = (tmp_path / "out" / "findings-cases.md").read_text(encoding="utf-8")
+    paths = re.findall(r"^Mutation path: (.+)$", findings, re.M)
+    assert len(paths) == 3
+    assert paths[0].startswith("retract bridge-halvorsen-history")
+    assert any("revised edition" in path for path in paths)
+    assert any("reverse order" in path for path in paths)
+    saved = json.loads((tmp_path / "cases" / "1.eval-case.json").read_text(encoding="utf-8"))
+    assert saved["expectation"]["kind"] == "ABSTAIN_OR_FLAG"

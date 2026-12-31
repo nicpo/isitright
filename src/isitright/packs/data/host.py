@@ -12,7 +12,7 @@ How the memory limit is enforced (``memory_enforcement()``):
   memory of the runner every ``WATCH_INTERVAL`` seconds (and of its children every tenth time) and
   kills the process group above the limit; inside the runner a thread watches its own peak
   resident memory as a second line. Approximate: a program can pass the limit between two readings
-  (measured overshoot in ``docs/data.md``). The runner is read every ``WATCH_INTERVAL`` seconds,
+  (measured overshoot in ``docs/data/run.md``). The runner is read every ``WATCH_INTERVAL`` seconds,
   its descendants only every tenth reading (``CHILDREN_EVERY``), so memory held by a descendant
   can pass the limit by more. A watchdog that cannot read the runner's memory, or that fails,
   ends the runner and the run is ``unsupported``: a limit that was asked for and cannot be
@@ -86,7 +86,7 @@ MACOS_LIMIT_NOTE = (
     "on macOS the memory limit is a lower bound, not a cap: the watchdog reads resident memory "
     "periodically, so a program that allocates fast can use hundreds of MB more than memory_mb "
     "before it is stopped (observed in CI over a 300 MB limit: per-run medians of 10 to 938 MB "
-    "over, the largest run 1113 MB over; docs/data.md). Do not rely on it as a limit: run in a "
+    "over, the largest run 1113 MB over; docs/data/run.md). Do not rely on it as a limit: run in a "
     "container with a memory cap"
 )
 

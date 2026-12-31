@@ -1,41 +1,31 @@
 # Validity and fidelity
 
-A counterexample is only useful if the changed world could exist, and only trustworthy if you know
-where the outputs were computed. isitright reports both, separately.
+A query gives a different total when an invoice has a blank payment. Before you change the query, ask two questions. Can your billing system store that invoice? Would the same difference appear on the database you use?
+
+[Validity](../glossary.md#validity){.ir-term} tells you which checks the data passed. [Fidelity](../glossary.md#fidelity){.ir-term} tells you what ran the query or served the agent’s requests. Either can change your next step.
+
+!!! example "Scenario: A payment with no amount"
+
+    The [SQLite walkthrough](../get-started/sql.md) uses rules that allow a missing payment. The changed rows pass those rules and SQLite runs both queries on a copy. The report shows `DOMAIN_VALIDATED` and `NATIVE_ISOLATED`.
+
+    Remove the rule that covers the missing payment and the same disagreement can still appear. SQLite still ran the queries, but the report now shows only `STRUCTURAL` for validity. Check with the billing team before keeping the example.
 
 ## Constraints: saying what is allowed
 
-A **constraint** is a rule about which states are valid: `income >= 0`, "every order belongs to an
-existing customer", "payments sum to the order total". Some come free: keys, types, references and
-the database's own `CHECK` constraints. The ones that matter most you write yourself, because only you
-know what your system guarantees.
+A *constraint* describes a rule the data must satisfy. The schema can require an order to point to an existing customer. You can add a business rule requiring the payments to add up to the order total.
 
-Constraints do two jobs:
+The search rejects candidates that break a rule and checks the rules again when it [shrinks an example](minimization-and-replay.md). A rule can also guide the search. For example, if the audit knows the total to preserve, it can split a payment into two amounts that add up correctly.
 
-1. **Check.** A candidate world that breaks a rule is rejected before it runs, and counted in the
-   report under `search.rejected`. Every [minimization](minimization-and-replay.md) step re-checks, so a shrunken world is still
-   valid.
-2. **Guide generation.** A rule is data that generators can read, not just a yes/no test. A range
-   rule tells the value generator which edges to try, and an aggregate rule such as "payments sum to
-   the order total" lets the `split` family build two payments that add up, instead of generating
-   random ones and rejecting nearly all of them.
-
-The constraint kinds are `Range`, `OneOf`, `NotNull`, `Unique`, `FunctionalDependency`, `Aggregate`,
-`RowExpr` (a row-level expression), `JsonSum` and `Pattern`. How you write them depends on the pack:
-
-| Pack | How you write constraints |
+| Where you work | Where to describe the rules |
 |---|---|
-| SQL | A JSON Schema file (`--constraints`), plus `CHECK` constraints in your DDL. See [Domain constraints](../sql/domain-constraints.md) |
-| Agents | Python objects such as `Aggregate(...)` and `RowExpr(...)` on the [scenario](../agents/write-a-scenario.md)'s `WorldSpec` |
-
-A rule written as a plain Python predicate works as a check but cannot guide generation. The report
-lists such rules as check-only ("rules generation could not use"), because a tight check-only rule
-makes the search reject most of what it generates.
+| SQL | [Domain constraints](../sql/domain-constraints.md) supplied with `--constraints`, alongside the database’s own checks. |
+| Tool-using agents | The [scenario](../agents/write-a-scenario.md) and its `WorldSpec`. |
+| Data analysis | The task’s [constraints file or imported schema](../data.md#constraints). |
+| Research | The [document rules](../research/interpret.md) for dates, sources and revisions. |
 
 ## Validity tiers
 
-Not every valid state is equally believable, so a state gets a label for the strongest set of rules
-it passed. A candidate passes the tiers that apply to it, and the report lists the tiers reached.
+Read the labels on the finding together. Each answers a different question. For example, a change can be visible to the agent even if no rule covers the changed value.
 
 | Tier | Meaning | Example |
 |---|---|---|
@@ -44,13 +34,13 @@ it passed. A candidate passes the tiers that apply to it, and the report lists t
 | `REACHABLE` | The state can arise through the service's own operations | Built by the `prior_operation` family |
 | `TASK_CONSISTENT` | The task's story still makes sense in this world | The customer named in the task exists, unless the [mutation](worlds-and-mutations.md#mutations) tests exactly that |
 | `OBSERVABLE` | The agent can see the change through some read tool | A refund that no tool exposes is unobservable |
-| `SIMULATOR_CONSISTENT` | A simulated user's knowledge matches the world | Reserved; there is no simulated user yet |
+| `SIMULATOR_CONSISTENT` | A simulated user's knowledge matches the world | Reserved in the report format |
 
-Other values are `INVALID` (rejected before execution), `INDETERMINATE` and `NOT_ASSESSED`.
+If the status is `INVALID`, a check rejected the world. With `INDETERMINATE`, the checks couldn’t establish validity. With `NOT_ASSESSED`, no assessment was made. For example, a hand-written agent world without a validator can run and receive a verdict with no validity tier.
 
 ### What covers a change
 
-New in 0.9. Holding every rule is not enough: a rule about one column says nothing about a change to another. A world is `DOMAIN_VALIDATED` only when a declared domain rule covers each thing its mutations changed:
+A rule about invoice totals tells you nothing about a missing payment. To earn `DOMAIN_VALIDATED`, the data must pass the supplied rules and declared domain rules must cover each change.
 
 | The world | Is covered when |
 |---|---|
@@ -60,77 +50,48 @@ New in 0.9. Holding every rule is not enough: a rule about one column says nothi
 | changes a parameter | a declared rule reads it (`@name`) |
 | changes nothing (the original data) | there is at least one declared domain rule |
 
-Fields of embedded entities count by their full path: a rule on `customers.payment_methods.type` covers that field and not `customers.payment_methods.label`. What is inside a `json` value is not told apart: a rule over the field covers any edit of it.
+A removal only needs coverage at the table level. A rule about prices can therefore cover removing a row without telling you whether the business would allow the row to disappear. Check that separately.
 
-Replacing all of a record's embedded entities, or one of them, counts every field they declare, since what they held before may be gone.
+??? note "Which fields count toward coverage?"
 
-What counts as changed is everything that differs in the world shown, including what [minimization](minimization-and-replay.md) did: a value it shrank, and every row it removed. For that reason minimization does not remove what would cost a finding the tier: you only need rules for what the eval is about, not for every table in the database.
+    The audit compares the world shown with the original, including edits and removals made during minimization. A rule on `customers.payment_methods.type` doesn’t cover `customers.payment_methods.label`. Replacing a whole embedded record counts every field it declares. For a single `json` field, a rule over the field covers an edit anywhere inside it.
+
+    A declared rule such as `Range`, `OneOf` or `Aggregate` can count. Schema checks such as keys, types and SQL `CHECK` clauses still run, as do proposed rules, but neither establishes domain coverage. See [which SQL rules count](../sql/domain-constraints.md#which-rules-cover-a-change).
+
+    A Python predicate checks candidates but can’t guide generation. Declare the fields it examines in `reads`, for example `reads=("orders.total", "payments.amount")`. A collection name covers membership and `@name` covers a parameter. Unknown names are rejected. Without `reads`, the predicate can reject a world but covers no changes.
+
+    For a top-level field checked only on some records, `reads_when` limits coverage to those records. For example, a research rule that examines text only on retracted documents can’t cover a change to the text of an ordinary article.
 
 ### Exempt bookkeeping fields
 
-Some fields are not domain content: a note of what a mutation did that no tool shows, or a row key isitright made up for a table that has none. A rule for them would check nothing, so a world spec may list them in `coverage_exempt`:
+Use `coverage_exempt` on `WorldSpec` for internal fields that can’t influence the agent, such as `documents.provenance` in the research pack or a synthetic row key in SQL. The default list is empty. Each exemption must name a schema field. An exemption alone can’t grant a tier or cover removing a row.
 
-```python
-WorldSpec(..., coverage_exempt=("documents.provenance",))
-```
-
-The list is empty unless you write one, and each name must be a field of the schema. Use it only for bookkeeping. A field that could change what the subject does, such as a document's title or source, is domain content: give it a rule, or let the world be `STRUCTURAL`. An exemption gives no tier by itself and does not cover removing a row. The research pack exempts `documents.provenance`, and the SQL pack the synthetic row key of a table without a primary key.
-
-Removal is covered at the level of the table. A range on a price says nothing about whether the row may disappear, so a `DOMAIN_VALIDATED` world with a row removed is not proof that the removal is plausible.
-
-What counts as a declared domain rule:
-
-- A declarative rule (`Range`, `OneOf`, `Aggregate` and the others) at the domain tier. In a SQL constraints file these come from [some keywords only](../sql/domain-constraints.md#which-rules-cover-a-change).
-- A Python check-only rule, only for what it says it reads: `PythonConstraint(..., reads=("orders.total", "payments.amount"))`. A name is `collection.field`, `collection` (which rows it holds) or `@parameter`; a name the world does not have is an error. isitright cannot look inside a function, so a rule with no `reads` is enforced and covers nothing. A rule that looks at a field only on some entities says so with `reads_when`, a function of the entity and the world that returns whether the rule examines it there (for a field of a top-level collection only): `reads_when={"documents.text": lambda doc, state: bool(doc.get("retracted"))}`. A change anywhere else is not covered by that rule. The research pack uses it for document text, which its rules look at only in a retracted document or in one compared with a copy.
-
-These do not count: rules from the schema itself (keys, types, SQL `CHECK`), and rules marked `proposed` (`status: proposed` on a rule, `x-status: proposed` on a SQL constraints file), such as rules a script mined. Both are still enforced.
-
-A world that holds every rule but changes something uncovered is `STRUCTURAL`, and its validity notes name what was uncovered, for example `tribute.amount_collected changed with no declared rule over its content`. An [agents](../agents/write-a-scenario.md) hand-written world is the exception: it takes the tier from its own `validate` function.
+Keep a document’s title and source in the checks if the agent can use them. When a field lacks coverage, the report’s validity notes identify it. In the [shop example](index.md), look for `orders.items` and `payments.method_id`.
 
 ### Timers, response edits and the world that runs
 
-New in 0.9. The tiers describe the world as it runs, not only the state it starts in.
+The starting records can pass every check and still become invalid during the run. For example, an agent could change an order before a scheduled update to the same order takes effect.
 
-- **Timers.** The state a [timing mutation](worlds-and-mutations.md#mutations) leaves when it fires is checked by the same rules as the starting state, for every order in which several timers can fire. A world whose timer can break a rule is rejected at generation, before any agent run.
-- **During a run.** The agent's own writes can make a state the generator never saw. After a timer fires, isitright checks the state again; if the timer introduced a problem, the run is marked (`invalid_world` in its record), is not judged and enters no finding or paired test. A hand-written interference is checked with its fixed world's `validate`; a fixed world with no validator is not checked.
-- **Attribution.** The schema and declarative rules say what broke them, so a violation that was there before and is unchanged is not put on the timer, and one that appears on another entity is. When it cannot be told, the run is marked: the same entity broken differently; any report of a Python rule or a `validate` function that was already reporting, because strings carry no identity (the same message can come from another entity); a rule that raises after the change. The price is that a run in which the agent had already broken a Python rule is not judged once a timer fires. Declarative rules avoid it.
-- **Bound.** Several timers are checked in every order they can fire in, up to 500 firings. Beyond that the world is `INDETERMINATE` and is not run.
-- **Response edits.** A tool declares the reply faults its contract permits in [`ToolSpec.response_faults`](../agents/write-a-scenario.md#response-faults). A response edit outside that list still runs, because it shows how the agent reacts, but the world is not `DOMAIN_VALIDATED`, its finding carries `fault_model: UNDECLARED`, and `report.md` lists it under its own heading. The research pack's `search` and `open` declare none.
-- **Minimization.** Every subset that minimization tries is validated first. One that is not valid is not run.
-- **Case tiers.** The tiers of an agents case are what all of its searched worlds share. They are not the strength of the best finding: read each finding's validity, and `validity_summary`. A research case's tiers are its first finding's.
+- For a *timer*, the audit checks the state the change would leave behind. It checks the possible orders in which the timers fire, up to 500 firings in all. Beyond that it marks the world `INDETERMINATE` and skips it.
+- After a timer fires, the audit checks again. If the change introduces a violation, the run is marked `invalid_world` and excluded from findings and paired comparisons. A hand-written change uses the fixed world’s validator when supplied.
+- For a *response edit*, check whether the tool [declares the fault](../agents/write-a-scenario.md#response-faults). An undeclared edit can still run, but the finding shows `fault_model: UNDECLARED` and the world can’t earn `DOMAIN_VALIDATED`. The research tools declare no such faults.
 
-`DOMAIN_VALIDATED` means "passed the rules you provided, and they cover what changed", not
-"plausible in the real world". The quality of this tier is the quality of your rules. With no [domain rules](../sql/domain-constraints.md) a SQL counterexample is
-`STRUCTURAL` only, and the report says so. See [Domain constraints](../sql/domain-constraints.md).
+??? note "What if a rule was already broken?"
 
-!!! note "Unobservable changes"
-    Tool declarations list which entity fields each read tool shows. A mutation that changes only
-    fields no read tool exposes is flagged `unobservable`. That is a finding about the tool
-    contract, not about the agent: nothing the agent could have done would reveal the change.
+    For schema and declarative checks, the audit can tell whether the same violation was present on the same record before the timer fired. A new violation on another record counts against the change. If the same record fails differently, a rule raises an exception or a Python validator was already reporting an error, the audit may be unable to separate the causes. It leaves that run unjudged.
+
+In an agents case, the case tiers are the ones all searched worlds share. Check `validity_summary` and each finding’s own labels. In a research case the case tiers reflect the first finding. If `unobservable` is set, check which fields the read tools exposed before attributing the result to the agent.
 
 ## Execution fidelity
 
-A **host** is what makes a changed world available to your [subject](subjects.md) and runs it: a disposable SQLite
-or PostgreSQL instance, an MCP server process serving the world's state, a limited child process that runs a
-Python program, a simulation. Every host
-declares how faithfully it reproduces the real system, and every result records it, so you know how
-much to trust an output.
+The *host* runs the query or program, or serves the agent’s tools. Look at `execution_fidelity.found_on` to see how the host produced the evidence.
 
-| Fidelity | Meaning | Used by |
-|---|---|---|
-| `NATIVE_ISOLATED` | The target engine or your real service code, on a disposable instance | SQLite; PostgreSQL; external MCP servers; the data pack's child process (not a sandbox) |
-| `NATIVE_INLINE` | Your own engine runs the query with the state written into the query text; no table is created there | Confirmation of BigQuery, Presto and Trino findings (BigQuery, Trino, or a function you supply) |
-| `EMULATED` | A different engine runs translated programs | PostgreSQL, BigQuery, Presto and Trino SQL on DuckDB |
-| `SIMULATED` | Hand-written handlers stand in for a service | The default for MCP scenarios; the research pack's frozen BM25 corpus tools |
-| `GENERATED`, `REPLAY_ONLY` | Reserved for later hosts | |
+| Value | Where it ran |
+|---|---|
+| `NATIVE_ISOLATED` | The intended engine or service on a disposable copy, or a separate Python process for data analysis. [Check the process limits](../data/run.md#the-host-and-what-it-does-not-protect) before running unfamiliar code. |
+| `NATIVE_INLINE` | The intended query engine with example rows embedded in the query during confirmation. |
+| `EMULATED` | Another engine, such as DuckDB running translated PostgreSQL, BigQuery, Presto or Trino SQL. |
+| `SIMULATED` | A service implemented by your scenario or the research pack’s [built-in retriever](../research/connect.md#compare-search-results). |
+| `GENERATED`, `REPLAY_ONLY` | Reserved values in the report format. |
 
-When an emulated finding is re-executed on native PostgreSQL, the result records `found_on:
-EMULATED` and `verified_on: NATIVE_ISOLATED`; on your BigQuery, Trino or own engine it records
-`verified_on: NATIVE_INLINE`. Either one confirms that the queries disagree on the world shown, not
-necessarily that they disagree in the same category (an error, a different row count, or different
-values). A divergence that does not reproduce natively is an
-**emulation artifact**, excluded from the counterexamples and never failing CI. See
-[Engines](../sql/engines.md).
-
-For a `SIMULATED` agent run, a finding is evidence about *your stand-in* for the service. If your
-handlers differ from the real service, so may the finding.
+If a native engine reruns an emulated finding, look at `verified_on` and [read the verification status](../sql/confirm.md). PostgreSQL uses `NATIVE_ISOLATED`. Inline confirmation uses `NATIVE_INLINE`. The queries may disagree for a different reason on the target engine. An `EMULATION_ARTIFACT` means the difference disappeared there and won’t trigger a counterexample gate in CI.

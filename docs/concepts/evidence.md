@@ -1,126 +1,83 @@
 # Evidence: reading an audit report
 
-An audit report answers one question per eval case: *did isitright find a valid world where this pass
-stops holding, and how far should I trust that?* This page explains every part of the answer. The
-short version is on the [home page](../index.md#what-you-get-back).
+Start with the result for one eval case. If the report shows a disagreement, find the change that exposed it and check what the reference expected. If the search came up empty, [check how much it tried](#not-found-is-not-correct).
 
 ## What is being compared
 
-On every changed world isitright runs two things:
+In the [shop walkthrough](../get-started/agents.md#step-3-check-an-ambiguous-order), a customer asks to cancel their latest order. Two orders share the latest time. The agent cancels one, while the scenario’s reference procedure leaves both alone.
 
-- the **[subject](subjects.md)**: your generated query, or your live agent;
-- the **[oracle](oracles-and-roles.md)**: a reference that recomputes what is right *for that world*. For SQL it is your gold
-  query, re-run on the changed database. For an agent it is a reference procedure plus invariants
-  you wrote. See [Oracles and roles](oracles-and-roles.md).
+That difference is a *divergence*. Both sides saw the same changed records. The [baseline](../glossary.md#baseline){.ir-term} answers a separate question. How did the agent do when only one order was the most recent?
 
-A **divergence** is a world where the subject and the oracle disagree. That is all the word means.
-The unchanged world is *not* the reference: on the unchanged world they already agree, because that
-is why the eval passes.
+<span id="seven-fields-kept-apart"></span>
 
-## Seven fields, kept apart
+## What to look for in the report
 
-A report keeps these separate because merging them is how audits overclaim. Read them in this order.
+The Markdown report summarizes the result. For the details behind it, look at the corresponding case in the [JSON report](../reference/report.md).
 
-| Field | The question it answers |
+| Question | Field |
 |---|---|
-| `divergence_status` | Did they disagree on some world? |
-| `validity` | Could that world exist? |
-| `execution_fidelity` | Where did the outputs come from, and how real is that? |
-| `oracles` | Who decided what was right, and could it decide? |
-| `stability` | For an agent: how often did it fail, compared with the unchanged world? |
-| `subject_kind` | What was tested: a fixed query or a live agent? |
-| `attribution_status` | Which side is wrong? |
-
-The `headline` is one line derived from them. It never says "pass", "fail", "correct" or "wrong".
+| What did the audit find? | `divergence_status` |
+| Did the agent run again, or did the audit check saved work? | [`subject_kind`](subjects.md) |
+| What determined the expected result? | [`oracles`](oracles-and-roles.md) |
+| Which checks did the changed data pass? | `validity` |
+| Where did the results come from? | `execution_fidelity` |
+| How often did the agent fail on each version? | `stability` |
+| Has anyone decided what needs fixing? | `attribution_status` |
 
 ### `divergence_status`
 
-| Status | What it means | What to do |
+| Status | How to read it | What to check next |
 |---|---|---|
-| `COUNTEREXAMPLE_FOUND` | On a valid changed world, the subject and the oracle disagree. For a live agent: a paired test decided that the world fails more often than the baseline (grade `RATE_INCREASE`), conditional on the world as run; the world's validity is a separate field and may be `NOT_ASSESSED` | Read the finding. Check validity and [fidelity](validity-and-fidelity.md#execution-fidelity), then decide which side is wrong |
-| `OBSERVED_FAILURE` | Live agents only. On a changed world that ran and was not found invalid, a judged run failed, and no paired test decided that the world fails more often than the baseline | Open the finding and replay it. It is actionable, and it is not a statement that the mutation raises the failure probability. The report shows failures out of judged runs with an interval, and how many worlds were tested |
-| `NOT_FOUND_WITHIN_BUDGET` | None of the worlds tried produced a disagreement | Look at how many worlds ran and which families were skipped. This is not a claim of correctness or equivalence |
-| `INCONCLUSIVE` | The comparison could not decide. Typical causes: the reference does not decide the rows it returns (a `LIMIT` through a tie in its sort keys, or the same query returning different results twice), no agent run completed or no mutated world produced a judged run (baseline runs do not count), a result was nondeterministic | Read the reason in the report and fix the cause |
-| `UNSUPPORTED` | The input is outside what isitright handles, for example an unsupported SQL construct | Rewrite the input or accept that it is not covered. It is rejected, never weakened |
+| `COUNTEREXAMPLE_FOUND` | The audit found a disagreement. In a paired live audit, the test found evidence of a higher failure rate. | Compare the outputs and the checks the world passed. |
+| `OBSERVED_FAILURE` | At least one judged run failed on a changed world. The audit hasn’t established a higher failure rate. | Inspect the run and compare it with the baseline. |
+| `NOT_FOUND_WITHIN_BUDGET` | The search found no disagreement within its budget. | Which changes actually ran? |
+| `INCONCLUSIVE` | The audit couldn’t settle the comparison. | Read the reason. A query might leave the order of tied rows unclear, or no changed world may have produced a judged run. |
+| `UNSUPPORTED` | The input falls outside what the pack handles. | Find the unsupported feature before trying a larger budget. |
 
 ### `validity`: could that world exist?
 
-A counterexample in an absurd world is not worth acting on. `validity` lists the checks the world
-passed, from weakest to strongest:
-
-- [`STRUCTURAL`](validity-and-fidelity.md#validity-tiers): the database or service accepts it (keys, types, references hold).
-- `DOMAIN_VALIDATED`: it also obeys every domain rule *you gave isitright*, and those rules
-  [cover what was changed](validity-and-fidelity.md#what-covers-a-change).
-- `REACHABLE`, `TASK_CONSISTENT`, `OBSERVABLE`: for agents, the state can arise through the service's
-  own operations, the task's story still makes sense, and the agent could see the change through some
-  tool.
-
-`DOMAIN_VALIDATED` means "passed the rules provided, which cover what changed", not "realistic". A
-world is only as believable as your rules. [Validity and fidelity](validity-and-fidelity.md) has the full table.
+The [validity](../glossary.md#validity){.ir-term} labels tell you what the audit checked. For example, a shop can accept two orders with identical timestamps even if your real checkout assigns a unique sequence number. Check whether the rules cover the facts your decision depends on.
 
 ### `execution_fidelity`: where did the outputs come from?
 
-| Value | Meaning |
-|---|---|
-| `NATIVE_ISOLATED` | The real engine (or your real service code) on a disposable copy |
-| `EMULATED` | A different engine ran translated SQL (DuckDB standing in for PostgreSQL). Treat as a candidate until it says `verified_on: NATIVE_ISOLATED` |
-| `SIMULATED` | Handlers you wrote stand in for the service. The finding is about your stand-in. In the research pack the corpus tools (`search`, `open`) are simulated by a frozen BM25, so a finding describes that retriever, not the one your agent uses in production |
+Look at `found_on` to see where the difference first appeared. A simulated service (`SIMULATED`) may handle ties differently from yours. An emulated query (`EMULATED`) may return a different answer on the intended engine. If you requested confirmation, check `verified_on` and the [verification result](../sql/confirm.md) before relying on it. The [fidelity table](validity-and-fidelity.md#execution-fidelity) explains the native modes.
 
 ### `stability`: for live agents
 
-Agents are not deterministic, so one failure proves little. The report counts, for example: *"failed in 6 of 8 runs
-here, 0 of 4 on the unchanged world"*. Only when a statistical test decides (`RATE_INCREASE`) does
-the report claim that the change raises the failure rate. Otherwise you have observed failures, which
-are facts about those runs. See [Live agents](live-agents.md).
+Compare failures out of judged runs on each side. The case gives an overview, while the finding’s `stability.sequential` records the paired test for that particular world. [Why six failures can leave a test undecided](live-agents.md#observed-failure-versus-rate-claim) explains the shop result.
 
 ### `attribution_status`
 
-Always `UNDETERMINED` until a human decides. A disagreement does not show which side is wrong: gold
-queries and reference procedures are implementations too, and errors in them are common. Values you
-can record once you have decided: `AGENT_DEFECT`, `REFERENCE_DEFECT`, `AMBIGUOUS_TASK`,
-`POLICY_AMBIGUOUS`, `TOOL_CONTRACT_AMBIGUOUS`, `SIMULATOR_DEFECT`. See
-[Reviewing findings](../onboarding/triage.md).
+The audit leaves attribution `UNDETERMINED`. In the shop, the next question is whether your policy really requires the agent to leave both orders alone. If the policy leaves that open, settling the rule may be more useful than changing the agent.
 
-## A finding, read once
+When [reviewing a finding](../onboarding/triage.md), distinguish an agent or reference defect (`AGENT_DEFECT`, `REFERENCE_DEFECT`) from an unclear task, policy or tool contract (`AMBIGUOUS_TASK`, `POLICY_AMBIGUOUS`, `TOOL_CONTRACT_AMBIGUOUS`). If the simulated service behaves incorrectly, consider `SIMULATOR_DEFECT`.
 
-This is the SQL quick start's finding, in the order to read it:
+<span id="a-finding-read-once"></span>
 
-```text
-Divergence status      COUNTEREXAMPLE_FOUND          they disagree on a world
-Validity               STRUCTURAL, DOMAIN_VALIDATED  the world obeys the schema and my rules
-Execution fidelity     NATIVE_ISOLATED (sqlite)      real SQLite, on a copy
-Review classification  UNDETERMINED                  I have to decide who is wrong
-Triggering change      a copy of tribute[1] is added with amount_collected = NULL
-Minimized rows         4 to 2
-```
+## Read a SQL finding
 
-Reading it: *on a valid world that differs from mine by one NULL, the two queries return 70 and 170;
-the world is small enough to read; nobody has said which is right.* The next step is yours.
+The [SQLite walkthrough](../get-started/sql.md) asks how much customers owe. Both queries return 130 on the original invoices. In `artifacts/quick-start/case_report.md`, follow the difference back to the rows that caused it.
 
-Every field of a finding is about the same world. `world_fingerprint` identifies it, and `built_from`
-names, for each part, the world that part was built from; a report where they disagree is refused (see
-[One world per finding](../reference/report.md#one-world-per-finding)).
+| What you find | What it tells you |
+|---|---|
+| `COUNTEREXAMPLE_FOUND` | On the two remaining rows, the reference returned 70 and the agent’s query returned 170. |
+| `STRUCTURAL`, `DOMAIN_VALIDATED` | SQLite accepted the rows. The supplied rules covered the changes and allowed a missing payment. |
+| `NATIVE_ISOLATED` | SQLite ran both queries on a separate database. |
+| `UNDETERMINED` | You still need to decide how to handle the invoice with a missing payment. |
+
+The extra 100 is the total of that invoice. The agent included it, while the reference skipped the invoice entirely. Ask whether a blank means “unpaid” or “unknown” before deciding which calculation to change.
 
 ## How strong is this finding?
 
-Ask in this order:
+1. Check the [world shown](minimization-and-replay.md#one-world-per-finding). Are the remaining rows or records possible under your rules?
+2. Compare the audit environment with the one your agent uses. For a research agent, [compare the search results](../research/connect.md#compare-search-results). For a tool-using agent, check whether the tools exposed the changed fact.
+3. Read the reference alongside the task. Did it make an assumption you haven’t agreed to?
+4. If the agent ran repeatedly, check how many runs could be judged and whether the paired test reached a decision.
 
-1. **Fidelity.** Native, or verified natively? An unverified `EMULATED` finding never fails CI.
-2. **Validity.** `DOMAIN_VALIDATED` means your rules held and cover what changed. `STRUCTURAL` only
-   means the engine accepts it, and a domain expert may still call it absurd.
-3. **Oracle.** Is the reference one you trust, and did its own assumptions cover this world?
-4. **Stability** (agents). Counts against the [baseline](live-agents.md#baseline-first). A rate claim names its test and decision.
-5. **Observability** (agents). Could the agent see the change? If not, the finding is about your tool
-   contract, not the agent.
+<span id="not-found-is-not-correct"></span>
 
-An agents case claims only what all its worlds share, a research case what its first finding has; each finding states its own validity. Suite reports rank cases by their strongest finding, strongest first: domain-validated counterexamples, structural-only,
-inconclusive or unsupported, not found.
+## What did a clean run cover?
 
-## Not found is not correct
+Look at the search budget, skipped changes and rejected candidates. In the [data walkthrough](../get-started/data.md), the second program agreed with the reference in all 96 worlds executed. That gives you evidence about those files. If an important situation was missing, [guide the search](hints.md) or add a case for it.
 
-`NOT_FOUND_WITHIN_BUDGET` means isitright tried what its budget allowed and saw no disagreement. The
-report says what that was: attempts, worlds run, worlds skipped, families run and skipped. For live
-agents it also lists worlds it never reached as `NOT_RUN`. Read those numbers before relying on a
-clean result.
-
-The complete field list is in the [report schema reference](../reference/report.md).
+For a tool-using agent, also check **Controls**. An agent that always refuses a refund can look good if the audit never asks it to issue one. See [what a clean run establishes](../limits.md#what-a-clean-run-establishes).

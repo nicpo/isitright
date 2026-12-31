@@ -12,7 +12,7 @@ import importlib.util
 import json
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
@@ -36,17 +36,21 @@ from isitright.core.evidence import (
     SearchRecord,
     ValidityRecord,
     WorldRecord,
+    dependency_versions,
     describe_graded_findings,
     describe_validity,
+    provenance,
     safe_detail,
     safe_name,
     summarize_validity,
     totals_of,
 )
+from isitright.core.limits import LIMITS_LINE
 from isitright.core.minimize import LOST_TIER, NoisyMinimization, minimize_path_noisy
 from isitright.core.mutations import World
 from isitright.core.oracles import Judgement, Outcome, Role, controls_status
 from isitright.core.paths import contained_path, replay_placeholder
+from isitright.core.record import write_audit_record
 from isitright.core.search import Progress
 from isitright.core.sequential import PairedSprt, RateSprtConfig, SprtConfig
 from isitright.core.shown import built_from, world_json_fingerprint
@@ -89,6 +93,7 @@ from isitright.packs.mcp.oracle import (
 from isitright.packs.mcp.runner import (
     AgentRun,
     AgentsInputError,
+    agent_environment,
     collect,
     harness_identity,
     read_trace,
@@ -293,8 +298,10 @@ class _AgentCommand:
         output_dir: Path,
         timeout: float,
         harness: tuple[str | None, str | None],
+        pass_env: tuple[str, ...] = (),
     ) -> None:
         self.scenario = scenario
+        self.pass_env = pass_env
         self.argv = argv
         self.scenario_ref = scenario_ref
         self.recorded_ref = recorded_ref
@@ -321,7 +328,13 @@ class _AgentCommand:
         )
         started = time.monotonic()
         status, exit_code = run_agent(
-            self.argv, run_dir, mcp_config, run_dir / "task.txt", rw.id, self.timeout
+            self.argv,
+            run_dir,
+            mcp_config,
+            run_dir / "task.txt",
+            rw.id,
+            self.timeout,
+            pass_env=self.pass_env,
         )
         duration = time.monotonic() - started
         record_mcp_config(mcp_config, self.output_dir, scenario_ref=self.recorded_ref)
@@ -438,6 +451,7 @@ def run_scenario(
     hints_file: Path | None = None,
     progress: Callable[[str, str], None] | None = None,
     generation_progress: Callable[[int, int, int], None] | None = None,
+    pass_env: tuple[str, ...] | list[str] = (),
 ) -> AuditReport:
     """Run ``agent_command`` on the baseline, then on the generated worlds in ranked order.
 
@@ -450,9 +464,12 @@ def run_scenario(
     one character: ``.`` as expected, ``V`` invariant violated, ``N`` expected behavior not met,
     ``?`` could not be judged, ``E`` the run did not complete. ``baseline_trials`` sets the
     baseline's run count when it should differ from ``trials`` (default: the same).
+    ``pass_env`` names the variables of the caller's environment the agent receives beyond the
+    scrubbed set (`isitright.packs.mcp.runner.agent_environment`), such as its model API key.
     """
     if not trust_code:
         raise AgentsInputError("running a scenario executes its code; pass trust_code=True")
+    agent_environment(pass_env)  # an unset name is refused before anything runs
     if importlib.util.find_spec("mcp") is None:
         raise AgentsInputError("the MCP SDK is not installed; run: pip install 'isitright[mcp]'")
     k = trials if trials is not None else k
@@ -515,6 +532,7 @@ def run_scenario(
             output_dir,
             timeout_seconds,
             harness,
+            tuple(pass_env),
         ),
         _judge_launched(scenario, budget.money is not None, progress),
         budget,
@@ -602,6 +620,26 @@ def run_scenario(
             generated=generated,
             sprt=config if sequential else None,
             seed=seed,
+            settings={
+                "worlds": worlds,
+                "trials": k,
+                "baseline_trials": baseline_k,
+                "timeout_seconds": timeout_seconds,
+                "attempts": attempts,
+                "max_worlds": max_worlds,
+                "only": only,
+                "ranking": ranking,
+                "sequential": sequential,
+                "max_trials": max_trials,
+                "minimize": minimize,
+                "minimize_max_runs": minimize_max_runs,
+                "trust_code": trust_code,
+                "hints_file": str(hints_file) if hints_file is not None else None,
+                "budget_limits": budget.to_json()["limits"],
+                "stopping_rules": asdict(rules),
+                "sprt": asdict(config) if sequential else None,
+                "pass_env": list(pass_env),
+            },
             extra_runs=[run for e in extra for run in e.runs],
         ),
     )
@@ -846,6 +884,7 @@ class ReportContext:
     generated: list[RunWorld] = field(default_factory=list)
     sprt: SprtConfig | None = None
     seed: int = 0
+    settings: dict[str, Any] = field(default_factory=dict)
     extra_runs: list[dict[str, Any]] = field(default_factory=list)
     """Runs made to minimize a path: kept for replay, not worlds of the report."""
 
@@ -1087,7 +1126,15 @@ def build_report(
         cases=[case],
         totals=totals_of([case]),
         elapsed_seconds=elapsed,
-        metadata={"seed": 0, "trial_count_per_world": k},
+        metadata={
+            "seed": context.seed,
+            "trial_count_per_world": k,
+            "provenance": provenance(
+                seed=context.seed,
+                config={"trials": k, **context.settings},
+                dependencies=dependency_versions("mcp", "hypothesis"),
+            ),
+        },
     )
 
 
@@ -1342,7 +1389,7 @@ def _search_record(
         record["budget"] = {**record.get("budget", {}), "runs": budget.to_json()}
         return SearchRecord(**record, **extra)
     return SearchRecord(
-        seed=0,
+        seed=context.seed,
         attempts=0,
         valid_candidates=0,
         executed=runs,
@@ -1519,8 +1566,11 @@ def write_report(report: AuditReport, output_dir: Path) -> None:
         "",
         "A finding is evidence for review, not a verdict on the agent or the scenario.",
         "",
+        LIMITS_LINE,
+        "",
     ]
     (output_dir / "report.md").write_text("\n".join(lines), encoding="utf-8")
+    write_audit_record(report, output_dir)
 
 
 def export_eval_cases(

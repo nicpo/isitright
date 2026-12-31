@@ -1,12 +1,12 @@
 name: Prepare release
 
 # Opens the release pull request: a branch release/X.Y.Z cut from develop, with the version set by
-# tools/release.py, into main. Merging that pull request and running "Publish distributions" stay
-# manual (see CONTRIBUTING.md, "Releasing").
+# tools/release.py, into main. Merging that pull request starts "Publish distributions" (see
+# CONTRIBUTING.md, "Releasing").
 #
-# A real run needs the repository secret RELEASE_PR_TOKEN: pull requests opened with the default
-# GITHUB_TOKEN do not start CI, and main requires green CI before a merge. Without the secret a real
-# run stops before it changes anything. A dry run needs no secret and changes nothing.
+# No secret is needed. CI on a pull request opened with the built-in GITHUB_TOKEN waits for one
+# approval ("Approve workflows to run"), and opening it needs the repository setting "Allow GitHub
+# Actions to create and approve pull requests". A dry run changes nothing.
 
 on:
   workflow_dispatch:
@@ -31,23 +31,18 @@ concurrency:
 jobs:
   prepare:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     env:
       VERSION: ${{ inputs.version }}
-      HAS_TOKEN: ${{ secrets.RELEASE_PR_TOKEN != '' }}
     steps:
-      - name: Stop without the token
-        if: ${{ !inputs.dry_run && env.HAS_TOKEN != 'true' }}
-        run: |
-          echo "::error::The repository secret RELEASE_PR_TOKEN is not set, so nothing was changed. See CONTRIBUTING.md, 'Releasing'."
-          exit 1
-
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: develop
           fetch-depth: 0 # the tags, for the script's check that the version is new
-          token: ${{ inputs.dry_run && github.token || secrets.RELEASE_PR_TOKEN }}
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
 
@@ -65,7 +60,7 @@ jobs:
       - name: Commit the version, push the branch, open the pull request into main
         if: ${{ !inputs.dry_run }}
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_PR_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           git switch -c "release/$VERSION"
           python tools/release.py "$VERSION"
@@ -73,5 +68,8 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -am "Release $VERSION: set the version"
           git push origin "release/$VERSION"
-          gh pr create --base main --head "release/$VERSION" --title "Release $VERSION" \
-            --body "Sets the version to $VERSION (tools/release.py). After CI passes: merge this pull request, then run the workflow 'Publish distributions' on main and approve the pypi environment. The 'Sync main into develop' workflow opens the merge back into develop."
+          if ! gh pr create --base main --head "release/$VERSION" --title "Release $VERSION" \
+            --body "Sets the version to $VERSION (tools/release.py). Select 'Approve workflows to run' to start CI. Merging this pull request starts 'Publish distributions', which uploads to TestPyPI once its build passes and then waits for approval of the pypi environment."; then
+            echo "::error::The branch release/$VERSION is pushed but the pull request was not opened. Open it at ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/main...release/$VERSION"
+            exit 1
+          fi

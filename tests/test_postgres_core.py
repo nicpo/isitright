@@ -219,6 +219,7 @@ def test_cli_requires_fresh_output_directory(tmp_path: Path) -> None:
         str(candidate),
         "--output-dir",
         str(output),
+        "--no-verify-native",  # the unverified path; where PostgreSQL is installed it is not taken
     ]
     result = CliRunner().invoke(app, args)
     assert result.exit_code == 0, result.output
@@ -226,7 +227,7 @@ def test_cli_requires_fresh_output_directory(tmp_path: Path) -> None:
     assert "Found a difference on a boundary state" in result.output
     assert "Reference returned: []" in result.output
     assert "Candidate returned: [[" in result.output
-    assert "has not been checked on PostgreSQL" in result.output
+    assert "has not been confirmed on PostgreSQL" in result.output
     assert "counterexample.sql" in result.output
     report = json.loads((output / "case_report.json").read_text())
     assert report["cases"][0]["divergence_status"] == "COUNTEREXAMPLE_FOUND"
@@ -271,6 +272,7 @@ def test_console_inconclusive_does_not_claim_agreement(capsys: pytest.CaptureFix
     assert "query timed out" in captured.err
 
 
+@pytest.mark.bundled_postgres
 @pytest.mark.skipif(not HAS_POSTGRES, reason="optional PostgreSQL dependencies not installed")
 def test_native_postgres_agrees_on_integer_division() -> None:
     result = check(
@@ -282,6 +284,7 @@ def test_native_postgres_agrees_on_integer_division() -> None:
     assert result.extensions["sql"]["translation_status"] == "NOT_REQUIRED"
 
 
+@pytest.mark.bundled_postgres
 @pytest.mark.skipif(not HAS_POSTGRES, reason="optional PostgreSQL dependencies not installed")
 def test_native_postgres_finds_and_replays_nullable_aggregate() -> None:
     with _postgres_server() as (psycopg, uri):

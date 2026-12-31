@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 from collections import Counter
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from isitright.core.evidence import (
     AuditReport,
@@ -16,10 +18,13 @@ from isitright.core.evidence import (
     ReplayRecord,
     totals_of,
 )
+from isitright.core.limits import LIMITS_LINE
 from isitright.core.paths import replay_placeholder
+from isitright.core.record import write_audit_record
 from isitright.core.replay import write_artifact
 from isitright.packs.sql.models import (
     SERIALIZED,
+    STATE_NOTES,
     CanonicalValue,
     ColumnComparisonPolicy,
     ComparisonPolicy,
@@ -35,13 +40,15 @@ class ReportFormat(StrEnum):
 
 
 def case_audit(case: CaseReport) -> AuditReport:
+    # the engine the case ran on, as a suite states it, so that a check and a suite say the same
+    engine = case.extensions.get("sql", {}).get("execution_engine")
     return AuditReport(
         pack="sql",
         kind="case",
         cases=[case],
         totals=totals_of([case]),
         elapsed_seconds=case.elapsed_seconds,
-        metadata={},
+        metadata={"engine": engine} if isinstance(engine, str) else {},
     )
 
 
@@ -49,8 +56,13 @@ def write_case_report(
     result: CaseReport,
     output_dir: str | Path,
     report_format: ReportFormat = ReportFormat.BOTH,
+    *,
+    record: bool = True,
 ) -> list[Path]:
-    """Write requested formats plus the fixture and replay artifact; return the paths."""
+    """Write requested formats plus the fixture and replay artifact; return the paths. The audit
+    record of the case is written too (``record=False`` inside a suite, which has one record), and
+    is not among the paths."""
+    _require_one_finding(result)
     destination = Path(output_dir)
     destination.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
@@ -71,6 +83,8 @@ def write_case_report(
         path = destination / "case_report.md"
         path.write_text(render_case(case), encoding="utf-8")
         written.append(path)
+    if record:
+        write_audit_record(case_audit(case), destination)
     return written
 
 
@@ -79,6 +93,8 @@ def write_suite_report(
     output_dir: str | Path,
     report_format: ReportFormat = ReportFormat.BOTH,
 ) -> list[Path]:
+    for case in result.cases:
+        _require_one_finding(case)
     destination = Path(output_dir)
     destination.mkdir(parents=True, exist_ok=True)
     prepared: list[CaseReport] = []
@@ -87,7 +103,16 @@ def write_suite_report(
         folder = destination / "cases" / f"{index:04d}-{_safe(case.case_id, index)}"
         folders.append(folder)
         prepared.append(with_artifacts(case, folder))
-    report = result.model_copy(update={"cases": prepared})
+    case_files: list[Path] = []
+    for case, folder in zip(prepared, folders, strict=True):
+        case_files.extend(write_case_report(case, folder, report_format, record=False))
+    # The case reports name their artifact relative to themselves; the suite report names the
+    # files it can resolve itself, with the digest of the bytes that were written.
+    suite_cases = [
+        _suite_relative(case, folder, destination)
+        for case, folder in zip(prepared, folders, strict=True)
+    ]
+    report = result.model_copy(update={"cases": suite_cases})
     written: list[Path] = []
     if report_format in {ReportFormat.JSON, ReportFormat.BOTH}:
         path = destination / "suite_report.json"
@@ -97,9 +122,32 @@ def write_suite_report(
         path = destination / "suite_report.md"
         path.write_text(render_suite(report), encoding="utf-8")
         written.append(path)
-    for case, folder in zip(prepared, folders, strict=True):
-        written.extend(write_case_report(case, folder, report_format))
+    written.extend(case_files)
+    write_audit_record(report, destination)
     return written
+
+
+def _require_one_finding(case: CaseReport) -> None:
+    if len(case.findings) > 1:
+        raise ValueError(
+            f"case {case.case_id!r} has {len(case.findings)} findings; the SQL report writer "
+            "supports one finding per case and writes one replay artifact per case"
+        )
+
+
+def _suite_relative(case: CaseReport, folder: Path, destination: Path) -> CaseReport:
+    artifact = folder / "replay.json"
+    if not case.findings or not artifact.is_file():
+        return case
+    first = case.findings[0]
+    replay = first.replay.model_copy(
+        update={
+            "artifact": artifact.relative_to(destination).as_posix(),
+            "artifact_sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
+        }
+    )
+    findings = [first.model_copy(update={"replay": replay}), *case.findings[1:]]
+    return case.model_copy(update={"findings": findings})
 
 
 def with_artifacts(case: CaseReport, destination: Path) -> CaseReport:
@@ -143,15 +191,102 @@ def _label(case: CaseReport) -> str:
     return "Analysis incomplete"
 
 
+_UNCOVERED = re.compile(r"^(?P<names>.+?) changed with no declared rule over its content")
+
+
+Coverage = Literal["validated", "uncovered", "unestablished", "none", "unrecorded"]
+
+UNESTABLISHED_TEXT = "Domain checks were supplied. Coverage of the evidence was not established."
+
+
+def _validator_supplied(case: CaseReport) -> bool | None:
+    """Whether a Python validator was supplied, or None when the report does not show it.
+
+    The recorded field decides. A report written before it may still name the validator's rule
+    (``validator:<name>``) among its rules, which shows that one was supplied, not that it passed
+    or what it reads."""
+    sql = case.extensions.get("sql", {})
+    if "validator" in sql:
+        return sql["validator"] is not None
+    named = any(r.startswith("validator:") for r in [*case.checked_rules, *case.unused_rules])
+    return True if named else None
+
+
+def domain_rules(case: CaseReport) -> Coverage:
+    """What the report establishes about the supplied domain rules and the evidence.
+
+    ``validated``: a declared rule covers what changed. ``uncovered``: a constraints file or a
+    validator was supplied, a mutated world passed it, and declared rules do not cover all of the
+    changes. ``unestablished``: checks were supplied, but there is no validated mutation to speak
+    of (a difference on the original data, or no finding, where the recorded status does not show
+    that the checks passed). ``none``: nothing was supplied. ``unrecorded``: an older report that
+    does not say whether a validator was supplied, with no constraints file."""
+    if "DOMAIN_VALIDATED" in case.validity.tiers:
+        return "validated"
+    validator = _validator_supplied(case)
+    if "constraints" not in case.inputs and not validator:
+        return "none" if validator is False else "unrecorded"
+    finding = case.findings[0] if case.findings else None
+    if finding is not None and finding.validity.status == "VALID" and finding.mutation_path:
+        return "uncovered"
+    return "unestablished"
+
+
+def _uncovered_names(case: CaseReport) -> list[str]:
+    notes = case.findings[0].validity.notes if case.findings else case.validity.notes
+    names: list[str] = []
+    for note in notes:
+        if match := _UNCOVERED.match(note):
+            names.extend(name for name in match["names"].split(", ") if name not in names)
+    return names
+
+
+def _uncovered_text(case: CaseReport) -> str:
+    names = _uncovered_names(case)
+    where = f" (not covered: {', '.join(names)})" if names else ""
+    sentence = (
+        "The evidence passed the supplied checks, but declared domain rules do not cover all the "
+        f"changes{where}. Check whether those values can occur in your data."
+    )
+    if case.inputs.get("constraints", {}).get("x-status") == "proposed":
+        sentence += " Rules marked `x-status: proposed` never cover a change."
+    validator = case.extensions.get("sql", {}).get("validator")
+    if validator is not None and not validator.get("reads"):
+        sentence += " A validator covers only the columns it lists in `reads`."
+    return sentence
+
+
 def _validity_text(case: CaseReport) -> str:
     tiers = set(case.validity.tiers)
     engine = case.extensions.get("sql", {}).get("execution_engine", "the engine")
     if "DOMAIN_VALIDATED" in tiers:
         return f"The evidence passed {engine} constraints and every supplied domain rule."
     if "STRUCTURAL" in tiers:
+        coverage = domain_rules(case)
+        if coverage == "uncovered":
+            return _uncovered_text(case)
+        if coverage == "unestablished":
+            return UNESTABLISHED_TEXT
+        if coverage == "unrecorded":
+            return (
+                f"The evidence passed {engine} constraints. This report does not record whether "
+                "a validator was supplied, so review whether the rows are plausible for this task."
+            )
         return (
             f"The evidence passed {engine} constraints. No domain rule was supplied, so review "
             "whether the rows are plausible for this task."
+        )
+    # a schema-only run has no data of the user's: a rejection is of the generated base state
+    generated = case.extensions.get("sql", {}).get("seeded") is False
+    if generated and case.validity.status == "INVALID":
+        return (
+            "The base state generated from the schema (no data was supplied) violated a configured "
+            "constraint and is not evidence."
+        )
+    if generated and case.validity.status == "INDETERMINATE":
+        return (
+            "Validation could not determine whether the base state generated from the schema (no "
+            "data was supplied) was admissible."
         )
     if case.validity.status == "INVALID":
         return "The state violated a configured constraint and should not be used as evidence."
@@ -256,6 +391,12 @@ def render_case(case: CaseReport) -> str:
             [
                 _validity_text(case),
                 "",
+                *(
+                    line
+                    for note in case.validity.notes
+                    if note in STATE_NOTES
+                    for line in (f"Validity: {note}.", "")
+                ),
                 "## What to do next",
                 "",
                 "1. Review the search coverage below to see which mutation families ran.",
@@ -266,6 +407,7 @@ def render_case(case: CaseReport) -> str:
             ]
         )
     lines.extend(_technical(case))
+    lines.extend(["", LIMITS_LINE])
     return "\n".join(lines)
 
 
@@ -307,6 +449,33 @@ def _technical(case: CaseReport) -> list[str]:
                 "",
             ]
         )
+    if search.family_coverage:
+        lines.extend(
+            [
+                "### Search coverage by family",
+                "",
+                "| Family | Worlds made | Visited | Admitted | Executed | Not run because |",
+                "| --- | --- | --- | --- | --- | --- |",
+            ]
+        )
+        for name, account in search.family_coverage.items():
+            reason = search.families_skipped.get(name, "")
+            if account.errors:
+                reason = f"{reason}; " if reason else ""
+                reason += f"{account.errors} error(s), first: {account.first_error}"
+            lines.append(
+                f"| `{name}` | {account.proposals} | {account.attempted} | {account.valid} | "
+                f"{account.executed} | {_cell(reason)} |"
+            )
+        lines.append("")
+        if search.parents_dropped:
+            lines.extend(
+                [
+                    f"{search.parents_dropped} worlds were not composed from at depth two "
+                    "(`max_parents`).",
+                    "",
+                ]
+            )
     if search.budget_by_group:
         lines.extend(["### Budget by hint group", ""])
         for name, group in search.budget_by_group.items():
@@ -374,6 +543,7 @@ def render_suite(report: AuditReport) -> str:
     lines.extend(
         ["", "Each case folder under `cases/` holds its report, fixture and replay file.", ""]
     )
+    lines.extend([LIMITS_LINE, ""])
     return "\n".join(lines)
 
 

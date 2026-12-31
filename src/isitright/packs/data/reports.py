@@ -18,8 +18,10 @@ from isitright.core.evidence import (
     describe_graded_findings,
     totals_of,
 )
+from isitright.core.limits import LIMITS_LINE
 from isitright.core.mutations import World
 from isitright.core.paths import contained_path, replay_placeholder
+from isitright.core.record import write_audit_record
 from isitright.core.replay import (
     ReplayArtifact,
     ReplayResult,
@@ -68,7 +70,7 @@ def write_report(
                     "replay artifact",
                     finding.finding_id,
                 )
-                write_artifact(target / "replay.json", artifact)
+                finding.replay.artifact_sha256 = write_artifact(target / "replay.json", artifact)
             for name, text in (finding.divergence.get("data_files") or {}).items():
                 path = contained_path(target, name, what="data file name")
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -77,6 +79,9 @@ def write_report(
     for case in report.cases:
         for finding in case.findings:
             if finding.finding_id not in artifacts:
+                finding.replay.artifact = None
+                finding.replay.command = None
+                finding.replay.artifact_sha256 = None
                 continue  # no artifact was written: name none and no command to run it
             number += 1
             finding.replay.artifact = f"{finding_dir(finding)}/replay.json"
@@ -89,6 +94,7 @@ def write_report(
         encoding="utf-8",
     )
     (output_dir / "report.md").write_text(markdown(report), encoding="utf-8")
+    write_audit_record(report, output_dir)
 
 
 def markdown(report: AuditReport) -> str:
@@ -139,6 +145,7 @@ def markdown(report: AuditReport) -> str:
         lines += describe_graded_findings(case)
         for error in case.errors:
             lines.append(f"- {error['code']}: {error['message']}")
+    lines += ["", LIMITS_LINE]
     return "\n".join(lines) + "\n"
 
 

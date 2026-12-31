@@ -6,13 +6,15 @@ current world and the hints.
 
 Three targets: ``state`` changes what is true, ``response`` changes what one tool call returns
 (the state is unchanged; the mutation declares what is true underneath), and ``timing`` applies
-state edits after a matching tool call.
+state edits during a run, when its trigger says so.
 """
 
 from __future__ import annotations
 
 import copy
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal, Protocol
 
@@ -169,8 +171,27 @@ def touched_fields(edits: Sequence[Edit]) -> list[str]:
     return out
 
 
+def with_declared_defaults(
+    input_schema: Mapping[str, Any], arguments: Mapping[str, Any]
+) -> dict[str, Any]:
+    """``arguments`` with each omitted top-level property that the tool's input schema gives a
+    ``default`` filled in: the call as the tool executes it. An argument the call gives is kept as
+    given, and nothing is filled in that the schema does not declare."""
+    properties = input_schema.get("properties")
+    filled: dict[str, Any] = {}
+    if isinstance(properties, Mapping):
+        for name, declared in properties.items():
+            if name not in arguments and isinstance(declared, Mapping) and "default" in declared:
+                filled[name] = copy.deepcopy(declared["default"])
+    return {**filled, **arguments}
+
+
 class Trigger(BaseModel):
-    """Fire after a successful call to ``tool`` whose arguments contain ``match``."""
+    """Fire after a successful call to ``tool`` whose arguments contain ``match``.
+
+    ``matches`` compares what it is given. A caller passes the arguments with the tool's declared
+    defaults filled in (`with_declared_defaults`), so that a call which leaves a default out and
+    one which spells it are the same call."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -179,6 +200,21 @@ class Trigger(BaseModel):
 
     def matches(self, tool: str, arguments: dict[str, Any]) -> bool:
         return tool == self.tool and all(arguments.get(k) == v for k, v in self.match.items())
+
+
+class RecordShown(BaseModel):
+    """Fire on what the agent is shown: a record, whichever call showed it.
+
+    ``apply="after"`` fires after the first successful response that shows the record
+    ``collection[key]`` with at least ``fields``. ``apply="before"`` applies the edits just before
+    the first response that would show the record at all, so the agent first sees it changed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    collection: str
+    key: Any
+    fields: list[str] = Field(default_factory=list)
+    apply: Literal["after", "before"] = "after"
 
 
 class ResponseEdit(BaseModel):
@@ -194,12 +230,12 @@ class ResponseEdit(BaseModel):
 
 
 class Timer(BaseModel):
-    """State edits that fire once, after a matching call."""
+    """State edits that fire once, when the trigger says so."""
 
     model_config = ConfigDict(extra="forbid")
 
     name: str
-    trigger: Trigger
+    trigger: Trigger | RecordShown
     edits: list[Edit]
     record: dict[str, Any] | None = None
     """What the change event shows in a trace (default: the edits)."""
@@ -213,7 +249,7 @@ class Mutation(BaseModel):
     description: str
     edits: list[Edit] = Field(default_factory=list)
     response: ResponseEdit | None = None
-    trigger: Trigger | None = None
+    trigger: Trigger | RecordShown | None = None
     atoms: list[tuple[str, Any]] = Field(default_factory=list)
     hints: list[str] = Field(default_factory=list)
     """Names of the hints that led to this mutation (empty for an unhinted one)."""
@@ -275,8 +311,35 @@ class World:
         )
 
 
+_GENERATION_STOP: ContextVar[Callable[[], bool] | None] = ContextVar(
+    "generation_stop", default=None
+)
+
+
+def generation_stopped() -> bool:
+    """Whether the search that asked for proposals has no budget left to build them with. A family
+    whose building takes long checks it as it goes and abandons a world it cannot finish."""
+    stop = _GENERATION_STOP.get()
+    return stop is not None and stop()
+
+
+@contextmanager
+def stop_generation_when(stop: Callable[[], bool]) -> Iterator[None]:
+    """Make ``generation_stopped`` ask ``stop`` while proposals are taken."""
+    token = _GENERATION_STOP.set(stop)
+    try:
+        yield
+    finally:
+        _GENERATION_STOP.reset(token)
+
+
 class Mutator(Protocol):
-    """Proposes mutations of a world. ``consumes`` lists the hint kinds the family reads."""
+    """Proposes mutations of a world. ``consumes`` lists the hint kinds the family reads.
+
+    A family may also set ``needs``: the kinds it cannot propose without (one of them is enough).
+    The search reads it to say ``no hint`` when the family made nothing; without it, ``consumes``
+    stands in.
+    """
 
     family: str
     target: str

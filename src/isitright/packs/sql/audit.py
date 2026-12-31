@@ -42,10 +42,12 @@ from isitright.core.evidence import (
     SearchRecord,
     ValidityRecord,
     VerificationRecord,
+    dependency_versions,
+    provenance,
     safe_detail,
     totals_of,
 )
-from isitright.core.families import default_mutators
+from isitright.core.families import AGENT_ONLY_FAMILIES, default_mutators
 from isitright.core.hints import Hints
 from isitright.core.minimize import changed_atoms, keeping_tier, minimize_world
 from isitright.core.mutations import Candidate, World
@@ -96,7 +98,10 @@ from isitright.packs.sql.mapping import (
     to_state,
 )
 from isitright.packs.sql.models import (
+    ORIGINAL_STATE_NOTE,
+    SCHEMA_BASE_NOTE,
     SQL_EVIDENCE_VERSION,
+    UNCONFIRMED_STATE_NOTE,
     CanonicalValue,
     CanonicalValueKind,
     CheckConfig,
@@ -574,6 +579,15 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
     ) -> CaseReport:
         started = time.monotonic()
         config = config or CheckConfig()
+        # nothing a case before this one recorded is this case's: reset all of it before anything
+        # can raise or return early (an unfilled placeholder raises while the template is filled)
+        self._executed = ("", "")
+        self._translation_notes_data = {}
+        self._template = None
+        self._native_cache = {}
+        self.emulation_artifacts = []
+        self.unreconciled_native = []
+        self._nested_scope = None
         _check_budgets(config)
         filled = fill_templates(
             case.reference_sql, case.candidate_sql, {**self._params, **case.params}
@@ -582,19 +596,13 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
         if self._template is not None:
             case = replace(case, reference_sql=filled.reference, candidate_sql=filled.candidate)
         p = self.prepared
-        self._native_cache = {}
-        self.emulation_artifacts = []
-        self.unreconciled_native = []
-        self._nested_scope = None
         try:
             statements = (
                 self._statement(case.reference_sql),
                 self._statement(case.candidate_sql),
             )
         except (SqlValidationError, SqlInputError) as error:
-            if self.engine != "sqlite":
-                raise SqlInputError(str(error)) from error
-            return self._unsupported(case, str(error), started)
+            return self._unsupported(case, str(error), started, config)
         reference_statement, candidate_statement = statements
         if self.dialect.warehouse:
             t_ref = self._warehouse_translations[case.reference_sql]
@@ -640,7 +648,15 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
         if case.question:
             hints = Hints([*hints, *hints_from_question(p.model, guidance, case.question)])
         base_state = p.base
-        mutators = default_mutators(insert_variants=True) if guidance.tables else []
+        mutators = (
+            [
+                m
+                for m in default_mutators(insert_variants=True)
+                if m.family not in AGENT_ONLY_FAMILIES
+            ]
+            if guidance.tables
+            else []
+        )
         if self.dialect.warehouse:
             nested_refs = nested_references(
                 reference_statement.expression, p.model.db
@@ -830,8 +846,11 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                 native_policy = policy.model_copy(update={"collation_unknown": True})
                 try:
                     texts = [
-                        inline_sql(s.expression, self.dialect, p.model.db, data)
-                        for s in (reference_statement, candidate_statement)
+                        inline_sql(s.expression, self.dialect, p.model.db, data, source_sql=text)
+                        for s, text in (
+                            (reference_statement, case.reference_sql),
+                            (candidate_statement, case.candidate_sql),
+                        )
                     ]
                     left = host.run_inline(
                         texts[0],
@@ -863,6 +882,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                                     self.dialect,
                                     p.model.db,
                                     data,
+                                    source_sql=case.reference_sql,
                                 ),
                                 self.dialect,
                                 timeout_seconds=config.timeout_seconds,
@@ -901,7 +921,9 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
 
         base_world = World(base_state)
         original: dict[str, Any] = {"outputs_match": None, "note": "skipped: schema-only run"}
-        original_validity = p.spec.validate(p.original)
+        # What the search starts from: the data as supplied, or, without data, the generated base
+        # state as built for these queries (a warehouse's nested columns are filled for them).
+        original_validity = p.spec.validate(p.original if p.seeded else base_state)
         original_diff: tuple[QueryResult, QueryResult, str | None] | None = None
         if p.seeded:
             assert isinstance(self.host, SqliteHost)
@@ -943,7 +965,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                     started,
                     config,
                     status=DivergenceStatus.INCONCLUSIVE,
-                    validity=ValidityRecord(status="VALID", tiers=["STRUCTURAL"]),
+                    validity=_validity_record(original_validity),
                     headline="Original-state comparison was inconclusive: a query did not complete",
                     original={
                         "outputs_match": None,
@@ -957,6 +979,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                     },
                     errors=errors,
                     search_result=None,
+                    checked=list(original_validity.checked_rules),
                 )
             first, second = outputs
             assert isinstance(first, QueryResult) and isinstance(second, QueryResult)
@@ -986,7 +1009,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                     started,
                     config,
                     status=DivergenceStatus.INCONCLUSIVE,
-                    validity=ValidityRecord(status="VALID", tiers=["STRUCTURAL"]),
+                    validity=_validity_record(original_validity),
                     headline=f"Original-state comparison was inconclusive: {safe_detail(error)}",
                     original={
                         "outputs_match": None,
@@ -996,6 +1019,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                     },
                     errors=errors,
                     search_result=None,
+                    checked=list(original_validity.checked_rules),
                 )
             original = {
                 "outputs_match": outcome.matches,
@@ -1025,7 +1049,17 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                     base=None,
                 )
             except (_NotReproduced, _ReferenceError) as error:
-                return self._not_reproduced(case, policy, started, config, original, errors, error)
+                return self._not_reproduced(
+                    case,
+                    policy,
+                    started,
+                    config,
+                    original,
+                    errors,
+                    error,
+                    original_validity,
+                    ORIGINAL_STATE_NOTE,
+                )
             return self._report(
                 case,
                 policy,
@@ -1120,21 +1154,25 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                     include_base=not p.seeded,
                 )
         except _Abort:
+            # no search result: the record is of the state the search started from (only the
+            # schema-only engines abort, so that is the generated base state)
+            aborted = _validity_record(original_validity)
+            aborted.notes.append(SCHEMA_BASE_NOTE)
             return self._report(
                 case,
                 policy,
                 started,
                 config,
                 status=DivergenceStatus.INCONCLUSIVE,
-                validity=ValidityRecord(status="NOT_ASSESSED"),
+                validity=aborted,
+                checked=list(original_validity.checked_rules),
                 headline=f"Inconclusive: {safe_detail(errors[-1]['message'])}",
                 original=original,
                 errors=errors,
                 search_result=None,
             )
         result.errors.extend(search_errors[:10])
-        base_validity = p.spec.validate(base_state)
-        if not p.seeded and base_validity.status is not ValidityStatus.VALID:
+        if not p.seeded and original_validity.status is not ValidityStatus.VALID:
             # Mutations start from a generated state the rules reject; count it, say so.
             result.reject("domain_constraint")
             result.notes.append(
@@ -1164,7 +1202,16 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                 )
             except (_NotReproduced, _ReferenceError) as error:
                 return self._not_reproduced(
-                    case, policy, started, config, original, errors, error, result
+                    case,
+                    policy,
+                    started,
+                    config,
+                    original,
+                    errors,
+                    error,
+                    found.validity,
+                    UNCONFIRMED_STATE_NOTE,
+                    result,
                 )
             verification = finding.fidelity.verification
             if (
@@ -1241,6 +1288,39 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                         "phase": "search",
                     }
                 )
+        elif not admitted and not guidance.tables:
+            # Nothing reads a table, so the original comparison is the only one there can be. It
+            # makes a clean result only when the original data is admissible and the queries agree.
+            if (
+                p.seeded
+                and original_validity.status is ValidityStatus.VALID
+                and original.get("outputs_match")
+            ):
+                status = DivergenceStatus.NOT_FOUND_WITHIN_BUDGET
+                headline = (
+                    "The queries agree on the original database. Neither query reads a table, so "
+                    "no database mutations were applicable."
+                )
+            else:
+                status = DivergenceStatus.INCONCLUSIVE
+                if p.seeded:
+                    what = (
+                        "could not be validated"
+                        if original_validity.status is ValidityStatus.INDETERMINATE
+                        else "was rejected by validation"
+                    )
+                    headline = (
+                        f"The original database {what}. Neither query reads a table, so no "
+                        "alternative database state was evaluated."
+                    )
+                else:
+                    headline = (
+                        "No state was admitted for comparison. Neither query reads a table, and "
+                        "no original database was supplied."
+                    )
+                errors.append(
+                    {"code": "NO_ADMISSIBLE_STATE", "message": headline, "phase": "search"}
+                )
         elif too_few:
             status = DivergenceStatus.INCONCLUSIVE
             headline = _too_few_worlds(tally, search_errors)
@@ -1279,20 +1359,13 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                 )
             if tally.timed_out or tally.errored or tally.ambiguous:
                 headline += f"; {_skipped_worlds(tally, refused=False)}"
+        # One source for the record and the checked rules: the strongest admitted world, else what
+        # validating the state the search started from found, pass or not.
         strongest = result.strongest
-        validity = (
-            _validity_record(strongest)
-            if strongest is not None and admitted
-            else _validity_record(original_validity)
-            if original_validity.status is ValidityStatus.VALID
-            else ValidityRecord(
-                status=(
-                    "INDETERMINATE"
-                    if original_validity.status is ValidityStatus.INDETERMINATE
-                    else "NOT_ASSESSED"
-                )
-            )
-        )
+        source = strongest if strongest is not None and admitted else original_validity
+        validity = _validity_record(source)
+        if source is original_validity and not p.seeded:
+            validity.notes.append(SCHEMA_BASE_NOTE)
         return self._report(
             case,
             policy,
@@ -1304,7 +1377,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             original=original,
             errors=errors,
             search_result=result,
-            checked=list(strongest.checked_rules) if strongest else [],
+            checked=list(source.checked_rules),
         )
 
     # --- helpers ------------------------------------------------------------------------------
@@ -1419,13 +1492,33 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
         if findings and findings[0].fidelity.verification is not None:
             return findings[0].fidelity.verification
         if self.emulation_artifacts:
+            engine, where = self._native_host_names()
             return VerificationRecord(
                 status="EMULATION_ARTIFACT",
-                engine="postgres",
+                engine=engine,
                 note=f"{len(self.emulation_artifacts)} divergence(s) seen on DuckDB did not "
-                "reproduce on PostgreSQL and were excluded",
+                f"reproduce on {where} and were excluded",
             )
         return None
+
+    def _native_host_names(self) -> tuple[str | None, str]:
+        """The engine label and the readable name of the host that re-executed natively: the
+        confirmation host for a warehouse dialect (BigQuery, Trino, a supplied connection), the
+        disposable PostgreSQL instance otherwise."""
+        if self.dialect.warehouse:
+            host = self._confirm_host
+            if host is None:
+                return None, "no native host"
+            readable = {
+                "bigquery": "BigQuery",
+                "trino": "Trino",
+                "connection": "the supplied connection",
+            }.get(host.engine, host.engine)
+            return host.engine, readable
+        verifier = self._verifier
+        if verifier is not None and verifier.version:
+            return f"postgres {verifier.version}", "PostgreSQL"
+        return "postgres", "PostgreSQL"
 
     def _native_label(self, findings: list[Finding]) -> str:
         if self.engine != "duckdb":
@@ -1836,6 +1929,8 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
         original: dict[str, Any],
         errors: list[dict[str, str]],
         error: _NotReproduced | _ReferenceError,
+        source: Validity,
+        note: str,
         search_result: SearchResult | None = None,
     ) -> CaseReport:
         """A disagreement that did not reproduce when its world was rerun, or one with a reference
@@ -1844,31 +1939,37 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
         trustworthy to confirm."""
         code = "REFERENCE_ERROR" if isinstance(error, _ReferenceError) else "NOT_REPRODUCED"
         errors.append({"code": code, "message": str(error), "phase": "confirmation"})
+        validity = _validity_record(source)  # of the state the difference was seen on
+        validity.notes.append(note)
         return self._report(
             case,
             policy,
             started,
             config,
             status=DivergenceStatus.INCONCLUSIVE,
-            validity=ValidityRecord(status="NOT_ASSESSED"),
+            validity=validity,
+            checked=list(source.checked_rules),
             headline=f"Inconclusive: {safe_detail(error)}",
             original=original,
             errors=errors,
             search_result=search_result,
         )
 
-    def _unsupported(self, case: SqlCase, message: str, started: float) -> CaseReport:
+    def _unsupported(
+        self, case: SqlCase, message: str, started: float, config: CheckConfig
+    ) -> CaseReport:
         return self._report(
             case,
             ComparisonPolicy(),
             started,
-            CheckConfig(),
+            config,
             status=DivergenceStatus.UNSUPPORTED,
             validity=ValidityRecord(status="NOT_ASSESSED"),
             headline=f"Unsupported SQL: {safe_detail(message)}",
             original={"outputs_match": None, "note": "Queries were not executed."},
             errors=[{"code": "UNSUPPORTED_SQL", "message": message, "phase": "input"}],
             search_result=None,
+            executed=False,
         )
 
     def _report(
@@ -1886,6 +1987,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
         search_result: SearchResult | None,
         findings: list[Finding] | None = None,
         checked: list[str] | None = None,
+        executed: bool = True,
     ) -> CaseReport:
         p = self.prepared
         if findings and case.gold_trusted is False:
@@ -1953,6 +2055,14 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             elapsed_seconds=time.monotonic() - started,
             extensions={
                 "sql": {
+                    "provenance": provenance(
+                        seed=config.seed,
+                        config=config.model_dump(mode="json"),
+                        dependencies={
+                            **dependency_versions("sqlglot", "hypothesis"),
+                            "engine": self._fidelity().engine or self.engine,
+                        },
+                    ),
                     "evidence_version": SQL_EVIDENCE_VERSION,
                     "target_dialect": self.dialect.name,
                     **({"template": self._template.record()} if self._template else {}),
@@ -1965,13 +2075,26 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                         if self.unreconciled_native
                         else {}
                     ),
+                    # None, not absent, without one: a reader can then tell that none was supplied
+                    "validator": (
+                        {
+                            "name": p.validator.name,
+                            "reads": list(getattr(p.validator, "reads", ())),
+                        }
+                        if p.validator is not None
+                        else None
+                    ),
                     "ordering_policy": config.ordering_policy.value,
                     "seeded": p.seeded,
                     "schema_ddl": self._ddl_statements(),
-                    "translation_status": "APPLIED" if self.engine == "duckdb" else "NOT_REQUIRED",
-                    **self._translation_notes(case),
-                    "executed_reference_sql": self._executed[0],
-                    "executed_candidate_sql": self._executed[1],
+                    "translation_status": (
+                        ("APPLIED" if self.engine == "duckdb" else "NOT_REQUIRED")
+                        if executed
+                        else "NOT_RUN"
+                    ),
+                    **(self._translation_notes(case) if executed else {}),
+                    "executed_reference_sql": self._executed[0] if executed else "",
+                    "executed_candidate_sql": self._executed[1] if executed else "",
                 }
             },
         )
@@ -2007,7 +2130,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             try:
                 report = self.check(sql_case, config, callback)
             except SqlInputError as error:
-                report = self._unsupported(sql_case, str(error), time.monotonic())
+                report = self._unsupported(sql_case, str(error), time.monotonic(), config)
             except InputError:
                 raise
             except Exception as error:

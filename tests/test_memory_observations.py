@@ -1,7 +1,7 @@
 """The recorded CI measurements of the memory watchdog's overshoot, and the places that quote them.
 
 ``tests/fixtures/observations/memory_overshoot_ci.json`` holds what ``tools/measure_memory.py``
-printed in CI (basis and CI run numbers are in the file). ``docs/data.md`` and the macOS note in
+printed in CI (basis and CI run numbers are in the file). ``docs/data/run.md`` and the macOS note in
 ``isitright.packs.data.host`` quote figures from it; these tests fail if a quoted figure drifts from
 the record.
 """
@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RECORD = json.loads(
     (ROOT / "tests/fixtures/observations/memory_overshoot_ci.json").read_text(encoding="utf-8")
 )
-DOC = (ROOT / "docs/data.md").read_text(encoding="utf-8")
+DOC = (ROOT / "docs/data/run.md").read_text(encoding="utf-8")
 PROGRAMS = {
     "`bytearray(1.5 GB)`, one call": "one call (bytearray 1.5 GB)",
     "1.5 GB in 16 MB chunks": "16 MB chunks",

@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "isitright"
 dynamic = ["version"]
-description = "Audit agent evals: find valid changes to the world under which a pass no longer holds"
+description = "Stress-test agent evals: Does your eval case still pass when the data changes?"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { file = "LICENSE" }
@@ -34,7 +34,7 @@ postgres = [
 ]
 duckdb = ["duckdb>=1.5,<2"]
 bigquery = ["google-cloud-bigquery>=3.25,<4"]
-trino = ["trino>=0.330,<1"]
+trino = ["trino>=0.341.0,<1"]
 mcp = ["mcp>=2.3,<3"]
 # psutil: the memory watchdog of the data host on Linux and macOS (docs/data.md)
 data = ["pandas>=2.2,<4", "psutil>=5.9,<8"]
@@ -62,7 +62,7 @@ dev = [
   "pandera>=0.20,<1",
   "pyarrow>=15",
   "psutil>=5.9,<8",
-  "pytest>=8.3,<9",
+  "pytest>=9.0.3,<10",
   "pytest-cov>=6,<8",
   "pytest-xdist>=3.6,<4",
   "psycopg[binary]>=3.2,<4",
@@ -76,7 +76,7 @@ isitright = "isitright.cli:app"
 
 [project.urls]
 Documentation = "https://docs.isitright.ai"
-Repository = "https://github.com/isitright-ai/isitright"
+Repository = "https://github.com/nicpo/isitright"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/isitright"]
@@ -122,9 +122,11 @@ path = "src/isitright/__about__.py"
 cache-keys = [{ file = "pyproject.toml" }, { file = "src/isitright/__about__.py" }]
 
 [tool.pytest.ini_options]
-addopts = "--strict-config --strict-markers --cov=isitright --cov-report=term-missing -m 'not statistical'"
+addopts = "--strict-config --strict-markers --cov=isitright --cov-report=term-missing -m 'not statistical and not wide'"
 markers = [
   "statistical: full-size seeded runs of the sequential tests through each pack (slow); run with: pytest -m statistical",
+  "wide: the scripted agents with their calls rewritten, in every fixed and generated world (slow); run with: pytest -m wide",
+  "bundled_postgres: starts the bundled PostgreSQL server, directly or in a child process; skipped when the tests run as root",
 ]
 testpaths = ["tests"]
 

@@ -54,6 +54,7 @@ def duck(pair: tuple[str, str], **kwargs: object):  # type: ignore[no-untyped-de
     )
 
 
+@pytest.mark.bundled_postgres
 @needs_both
 def test_a_true_divergence_is_re_executed_natively_and_may_fail_ci() -> None:
     report = duck(BOUNDARY)
@@ -68,6 +69,7 @@ def test_a_true_divergence_is_re_executed_natively_and_may_fail_ci() -> None:
     assert report.extensions["sql"]["emulation_artifact_count"] == 0
 
 
+@pytest.mark.bundled_postgres
 @needs_both
 def test_a_known_emulation_artifact_is_excluded_when_it_fails_native_verification(
     untranslated: None,
@@ -85,6 +87,17 @@ def test_a_known_emulation_artifact_is_excluded_when_it_fails_native_verificatio
     assert "excluded as emulation artifacts" in report.headline
     assert report.search.rejected["emulation_artifact"] >= 1
     assert "not evidence of equivalence" in report.headline
+
+
+@pytest.mark.bundled_postgres
+@needs_both
+def test_an_excluded_artifact_names_the_postgresql_that_confirmed_it(untranslated: None) -> None:
+    """The case-level record names PostgreSQL, with its version as a verified finding does."""
+    report = duck(INTEGER_DIVISION)
+    verification = report.execution_fidelity.verification
+    assert verification is not None and verification.status == "EMULATION_ARTIFACT"
+    assert verification.engine is not None and verification.engine.startswith("postgres ")
+    assert "did not reproduce on PostgreSQL and were excluded" in verification.note
 
 
 @needs_both
@@ -136,6 +149,7 @@ def test_asking_for_native_verification_without_the_extra_is_an_input_error(
         duck(BOUNDARY, verify_native=True)
 
 
+@pytest.mark.bundled_postgres
 @needs_both
 def test_integer_division_now_agrees_on_both_engines_and_is_counted() -> None:
     """PostgreSQL: 5 / 2 is 2. DuckDB's / gives 2.5; the translation makes it truncate."""
@@ -188,7 +202,9 @@ CHECK_DDL = (
 )
 
 
-@pytest.mark.parametrize("engine", ["postgres", "duckdb"])
+@pytest.mark.parametrize(
+    "engine", [pytest.param("postgres", marks=pytest.mark.bundled_postgres), "duckdb"]
+)
 def test_check_constraints_are_accepted_and_the_engine_enforces_them(engine: str) -> None:
     """Measured first: the existing PostgreSQL tests and examples reject CHECK only in a test of
     the minimal single-table parser; none needs it. It is accepted anyway (the SQLite path already
@@ -217,6 +233,7 @@ def test_check_constraints_are_accepted_and_the_engine_enforces_them(engine: str
     assert all(r["a"] is None or r["b"] is None or r["a"] <= r["b"] for r in state)
 
 
+@pytest.mark.bundled_postgres
 @needs_both
 def test_the_artifact_count_survives_the_time_cap(
     untranslated: None, monkeypatch: pytest.MonkeyPatch

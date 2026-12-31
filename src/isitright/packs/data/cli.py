@@ -14,15 +14,17 @@ from typing import Annotated, Any
 import typer
 
 from isitright.core.evidence import (
+    ALLOW_UNAUDITED_HELP,
     AuditReport,
     DivergenceStatus,
     EvidenceGrade,
     LiveFailOn,
+    ci_outcome,
     describe_graded_findings,
     domain_gate_warning,
-    policy_triggered,
 )
 from isitright.core.paths import UnsafePathError, contained_path
+from isitright.core.record import record_line
 from isitright.core.replay import load_artifact
 from isitright.core.shown import check_artifact_world
 
@@ -68,6 +70,9 @@ def check_command(
     depth: Annotated[int, typer.Option(min=1, max=3)] = 2,
     findings: Annotated[int, typer.Option(min=1, help="Findings to keep per program.")] = 1,
     timeout: Annotated[float, typer.Option(min=0.1, help="Seconds per program run.")] = 30.0,
+    allow_unaudited: Annotated[
+        bool, typer.Option("--allow-unaudited", help=ALLOW_UNAUDITED_HELP)
+    ] = False,
     memory_mb: Annotated[int, typer.Option(min=64, help="Memory limit per run (MiB).")] = 2048,
     only: Annotated[list[str], typer.Option(help="Audit only these task ids.")] = [],  # noqa: B006
     serial: Annotated[
@@ -171,6 +176,12 @@ def check_command(
     typer.echo(
         f"{len(cases)} program(s) checked, {found} with a minimized disagreement. Report: {output}"
     )
+    typer.echo(record_line(output))
+    code, notes = ci_outcome(cases, LiveFailOn.NONE, allow_unaudited=allow_unaudited)
+    for note in notes:
+        typer.echo(note, err=True)
+    if code:
+        raise typer.Exit(code)
 
 
 RESUME_DIR = ".resume"
@@ -260,7 +271,9 @@ def _check_task(
             audit = DataAudit(task, config)
         except AuditInputError as error:
             for program in pending:
-                cases[program.program_id] = _unsupported(task.id, program, str(error))
+                cases[program.program_id] = _unsupported(
+                    task.id, program, str(error), config=config
+                )
         else:
             with audit:
                 for program in pending:
@@ -270,7 +283,11 @@ def _check_task(
                         raise
                     except Exception as error:  # one program must not end the whole audit
                         case = _unsupported(
-                            task.id, program, f"{type(error).__name__}: {error}", "INTERNAL_ERROR"
+                            task.id,
+                            program,
+                            f"{type(error).__name__}: {error}",
+                            "INTERNAL_ERROR",
+                            config=config,
                         )
                     cases[program.program_id] = case
                     _save_unit(state, case, audit.artifacts)
@@ -281,14 +298,23 @@ def _check_task(
     return [cases[p.program_id] for p in todo], artifacts
 
 
-def _unsupported(task_id: str, program: Any, reason: str, code: str = "UNSUPPORTED_DATA") -> Any:
+def _unsupported(
+    task_id: str, program: Any, reason: str, code: str = "UNSUPPORTED_DATA", *, config: Any = None
+) -> Any:
+    from dataclasses import asdict
+
     from isitright.core.evidence import (
         CaseReport,
         FidelityRecord,
         SearchRecord,
         ValidityRecord,
+        dependency_versions,
+        provenance,
         safe_detail,
     )
+    from isitright.packs.data.audit import AuditConfig
+
+    config = config or AuditConfig()
 
     return CaseReport(
         case_id=f"{task_id}:{program.program_id}",
@@ -298,10 +324,22 @@ def _unsupported(task_id: str, program: Any, reason: str, code: str = "UNSUPPORT
         validity=ValidityRecord(status="NOT_ASSESSED"),
         execution_fidelity=FidelityRecord(found_on="NATIVE_ISOLATED"),
         oracles=[],
-        search=SearchRecord(seed=0, attempts=0, valid_candidates=0, executed=0),
+        search=SearchRecord(seed=config.seed, attempts=0, valid_candidates=0, executed=0),
         errors=[{"code": code, "message": reason, "phase": "input"}],
         headline=f"Unsupported: {safe_detail(reason[:200])}",  # error text may say "failed"
         elapsed_seconds=0.0,
+        extensions={
+            "data": {
+                "provenance": provenance(
+                    seed=config.seed,
+                    config={
+                        **asdict(config),
+                        "cache_dir": str(config.cache_dir) if config.cache_dir else None,
+                    },
+                    dependencies=dependency_versions("pandas", "numpy", "hypothesis"),
+                )
+            }
+        },
     )
 
 
@@ -358,6 +396,9 @@ def audit_command(
             "with no rate decision (and on a counterexample that is not a rate statement)."
         ),
     ] = LiveFailOn.NONE,
+    allow_unaudited: Annotated[
+        bool, typer.Option("--allow-unaudited", help=ALLOW_UNAUDITED_HELP)
+    ] = False,
     allow_failing_baseline: Annotated[
         bool,
         typer.Option(
@@ -463,10 +504,14 @@ def audit_command(
     for line in describe_graded_findings(case):
         if line and not line.startswith("#"):
             typer.echo(line)
+    typer.echo(record_line(output))
     if warning := domain_gate_warning([case], fail_on):
         typer.echo(warning, err=True)
-    if policy_triggered(case, fail_on):
-        raise typer.Exit(EXIT_POLICY_TRIGGERED)
+    code, notes = ci_outcome([case], fail_on, allow_unaudited=allow_unaudited)
+    for note in notes:
+        typer.echo(note, err=True)
+    if code:
+        raise typer.Exit(code)
 
 
 @data_app.command("replay")

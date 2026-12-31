@@ -1,9 +1,12 @@
 # isitright
 
-`isitright` audits agent evals. Point it at your agent and the eval cases that currently pass. It
+**Stress-test agent evals: Does your eval case still pass when the data changes?**
+
+`isitright` takes your agent and the eval cases that currently pass. It
 searches for small, valid changes to the world under which a pass no longer holds, and returns each
 one as a minimized, replayable counterexample. You can add each counterexample back to your eval set
 as a new case.
+"Data" here means whatever your agent works with: database rows, the state behind its tools and what those tools return, or the documents it reads.
 
 **Documentation: [docs.isitright.ai](https://docs.isitright.ai)**: quick starts, concepts, guides for
 each pack, and prompt templates that draft hints, constraints and scenarios for you to review.
@@ -12,11 +15,11 @@ each pack, and prompt templates that draft hints, constraints and scenarios for 
 
 An eval case checks your agent in one world: one database, one set of orders, one clock. A pass
 shows the agent did the right thing there, not why. isitright changes the world in valid but unusual
-ways, works out what the right answer now is, and checks whether your agent still gets it.
+ways, and compares your agent's answer with the reference in the changed world.
 
-**A text-to-SQL agent.** Your gold query `SUM(amount_owed - amount_collected)` and the agent's
-`SUM(amount_owed) - SUM(amount_collected)` both return 130 on your test database, so the case passes
-execution accuracy. isitright copies a row and sets `amount_collected` to `NULL`, a state your schema
+**A text-to-SQL agent.** Your gold query `SUM(invoice_total - amount_paid)` and the agent's
+`SUM(invoice_total) - SUM(amount_paid)` both return 130 on your test database, so the case passes
+execution accuracy. isitright copies a row and sets `amount_paid` to `NULL`, a state your schema
 allows. The queries now return 70 and 170. isitright shrinks the database to the smallest one that
 shows this (two rows) and writes it out so you can read and replay it.
 
@@ -44,6 +47,10 @@ correct. Each finding also reports how valid the changed world is, whether outpu
 engine, and for live agents the run counts against an unchanged baseline. See
 [Evidence](https://docs.isitright.ai/concepts/evidence/).
 
+**What an audit does not show.** A clean run is not a proof, the scorer of your eval is not tested,
+and detection rates are not measured. [Limits of an audit](https://docs.isitright.ai/limits/) says
+what each pack changes, what it leaves alone and what a clean run establishes.
+
 ## Install
 
 Python 3.11 or newer.
@@ -59,16 +66,18 @@ python -m pip install "isitright[trino]"        # + Trino client, to confirm fin
 python -m pip install "isitright[all]"          # all of the above except bigquery and trino
 ```
 
+A pre-release (a development version of the next release, for example `.devN`) is not installed unless you ask for it: `python -m pip install --pre isitright`, or `isitright==<version>`. `pip install isitright` keeps installing the latest release.
+
 `isitright[all]` does **not** include `bigquery` or `trino`. Those two extras install a cloud
 client (about thirty packages for BigQuery) that you need only to confirm a finding on your own
 engine, so you install them on purpose: `pip install "isitright[bigquery]"` or
 `pip install "isitright[trino]"`. Searching and reporting for BigQuery, Presto and Trino
 queries needs neither.
 
-The quick starts below use files from `examples/`, which the package does not ship. Further demos there: `examples/sql/bigquery/` (offline, from DDL) and `examples/sql/spider2/` (Spider 2.0-lite BigQuery tasks, see [BigQuery and Presto/Trino](https://docs.isitright.ai/sql/warehouses/)):
+The quick starts below use files from `examples/`, which the package does not ship. Further demos there: `examples/sql/bigquery/` (offline, from DDL) and `examples/sql/spider2/` (Spider 2.0-lite BigQuery tasks, see [BigQuery and Presto/Trino](https://docs.isitright.ai/sql/data-warehouses/)):
 
 ```console
-git clone https://github.com/isitright-ai/isitright.git
+git clone https://github.com/nicpo/isitright.git
 cd isitright
 python -m pip install -e ".[all]"
 ```
@@ -106,8 +115,8 @@ from isitright import check
 report = check(
     engine="sqlite",
     database="example.sqlite",
-    reference_sql="SELECT SUM(amount_owed - amount_collected) FROM tribute",
-    candidate_sql="SELECT SUM(amount_owed) - SUM(amount_collected) FROM tribute",
+    reference_sql="SELECT SUM(invoice_total - amount_paid) FROM invoices",
+    candidate_sql="SELECT SUM(invoice_total) - SUM(amount_paid) FROM invoices",
 )
 print(report.divergence_status, report.headline)
 ```
@@ -131,7 +140,9 @@ isitright agents run --trust-code \
 ```
 
 This runs the 24 hand-written regression worlds with the careful agent (about three minutes). Select
-the scripted behavior with `SHOP_AGENT_MODE=careless|refuse|reference`. The report (`report.json`
+the scripted behavior with `SHOP_AGENT_MODE=careless|refuse|reference`, passed to the agent with
+`--pass-env SHOP_AGENT_MODE` (an agent receives only a short list of your variables plus those you
+pass by name). The report (`report.json`
 and `report.md`) lists each world with its role, validity tiers, run counts against the baseline,
 and the findings. Replay a run offline, and export findings as new eval cases:
 
@@ -163,7 +174,7 @@ Each runs offline, with no account and no API key, and prints what the page show
 
 - [Research agents](https://docs.isitright.ai/get-started/research/): a stand-in agent on a frozen corpus.
 - [Data analysis](https://docs.isitright.ai/get-started/data/): two recorded programs against a small table (needs `isitright[data]`).
-- [BigQuery and Presto/Trino](https://docs.isitright.ai/get-started/warehouses/): query pairs audited from a table definition alone (needs `isitright[duckdb]`).
+- [BigQuery and Presto/Trino](https://docs.isitright.ai/get-started/data-warehouses/): query pairs audited from a table definition alone (needs `isitright[duckdb]`).
 
 ## Concepts
 
@@ -192,7 +203,10 @@ The tool never modifies your data or systems: perturbed worlds live in disposabl
 in-process engines or isitright-hosted fakes. SQL is a single read-only statement under an
 authorizer, `query_only` and time and row limits. Each MCP run is a fresh server process with a
 process-tree kill on timeout. Credentials are runtime-only and never written to reports. A live agent
-runs with your permissions and network; isitright does not sandbox it. The data pack runs recorded programs in a separate, limited process that is not a security boundary: use a container for code you do not trust ([Data analysis agents](https://docs.isitright.ai/data/)). Scenarios, mutators, oracles
+gets a scrubbed environment (credential environment variables, a model API key among them, only when
+passed with `--pass-env`) but runs with your permissions, files and network, so it can still reach
+credentials kept in files, credential stores or services your account can use; isitright does not
+sandbox it. The data pack runs recorded programs in a separate, limited process that is not a security boundary: use a container for code you do not trust ([Data analysis agents](https://docs.isitright.ai/data/)). Scenarios, mutators, oracles
 and validators are Python and load only with `--trust-code`.
 
 ## Development

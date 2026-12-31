@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Sequence
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any
@@ -12,16 +13,28 @@ import typer
 
 from isitright import __version__
 from isitright.core.evidence import (
+    ALLOW_UNAUDITED_HELP,
+    FAIL_ON_EMULATED_HELP,
     AuditReport,
     CaseReport,
     DivergenceStatus,
     EvidenceGrade,
     FailOn,
+    ci_outcome,
     describe_graded_findings,
     domain_gate_warning,
-    policy_triggered,
+    nothing_audited,
 )
 from isitright.core.paths import UnsafePathError
+from isitright.core.record import (
+    RECORD_SALT,
+    load_record,
+    load_report,
+    publish_record,
+    read_salt,
+    record_line,
+    verify_record,
+)
 from isitright.packs.data.cli import data_app
 from isitright.packs.research.cli import research_app
 from isitright.packs.sql import (
@@ -50,7 +63,12 @@ from isitright.packs.sql.native import (
     load_env_file,
 )
 from isitright.packs.sql.presets import preset_fields
-from isitright.packs.sql.reports import ReportFormat, write_case_report, write_suite_report
+from isitright.packs.sql.reports import (
+    ReportFormat,
+    domain_rules,
+    write_case_report,
+    write_suite_report,
+)
 from isitright.packs.sql.slicing import (
     DEFAULT_CAP as DEFAULT_SLICE_CAP,
 )
@@ -75,7 +93,7 @@ ORDERING_HELP = (
 
 app = typer.Typer(
     name="isitright",
-    help="Audit agent evals: find valid changes to the world under which a pass no longer holds.",
+    help="Stress-test agent evals: Does your eval case still pass when the data changes?",
     no_args_is_help=True,
 )
 sql_app = typer.Typer(
@@ -88,6 +106,10 @@ hints_app = typer.Typer(help="Propose hints with a model, then confirm them (lab
 agents_app.add_typer(hints_app, name="hints")
 app.add_typer(data_app, name="data")
 app.add_typer(research_app, name="research")
+record_app = typer.Typer(
+    help="Publish an audit record (counts only, safe to commit); check it against the full report."
+)
+app.add_typer(record_app, name="record")
 
 
 class Engine(StrEnum):
@@ -138,7 +160,7 @@ def main(
         typer.Option("--version", callback=version_callback, is_eager=True, help="Show version."),
     ] = None,
 ) -> None:
-    """Audit agent evals with world perturbation, validity checks and replayable evidence."""
+    """Stress-test agent evals with valid changes to the world and replayable evidence."""
     del version
 
 
@@ -333,6 +355,19 @@ def _source(engine: Engine, database: Path | None, schema: Path | None) -> dict[
 _INPUT_ERRORS = (InputError, SqlInputError, ConstraintInputError, SuiteInputError, OSError)
 
 
+def _finish_ci(
+    cases: Sequence[CaseReport], fail_on: FailOn, allow_unaudited: bool, fail_on_emulated: bool
+) -> None:
+    """Print what the policy held back and exit 3 (policy) or 4 (no case audited)."""
+    code, notes = ci_outcome(
+        cases, fail_on, allow_unaudited=allow_unaudited, include_emulated=fail_on_emulated
+    )
+    for note in notes:
+        typer.echo(note, err=True)
+    if code:
+        raise typer.Exit(code)
+
+
 @sql_app.command("check")
 def check_command(
     ctx: typer.Context,
@@ -412,6 +447,12 @@ def check_command(
     output_dir: Annotated[Path, typer.Option()] = Path("artifacts/check"),
     report_format: Annotated[ReportFormat, typer.Option("--format")] = ReportFormat.BOTH,
     fail_on: Annotated[FailOn, typer.Option()] = FailOn.NONE,
+    fail_on_emulated: Annotated[
+        bool, typer.Option("--fail-on-emulated", help=FAIL_ON_EMULATED_HELP)
+    ] = False,
+    allow_unaudited: Annotated[
+        bool, typer.Option("--allow-unaudited", help=ALLOW_UNAUDITED_HELP)
+    ] = False,
     confirm: Annotated[
         Confirm | None,
         typer.Option(
@@ -534,12 +575,10 @@ def check_command(
         _print_case_summary(result, output_dir)
     for path in written:
         typer.echo(f"Wrote {path}")
+    typer.echo(record_line(output_dir, "case_report.json"))
     if warning := domain_gate_warning([result], fail_on):
         typer.echo(warning, err=True)
-    if result.divergence_status is DivergenceStatus.INCONCLUSIVE and engine is not Engine.SQLITE:
-        raise typer.Exit(EXIT_INTERNAL_ERROR)
-    if policy_triggered(result, fail_on):
-        raise typer.Exit(EXIT_POLICY_TRIGGERED)
+    _finish_ci([result], fail_on, allow_unaudited, fail_on_emulated)
 
 
 @sql_app.command("slice")
@@ -649,6 +688,12 @@ def suite_command(
     output_dir: Annotated[Path, typer.Option()] = Path("artifacts/suite"),
     report_format: Annotated[ReportFormat, typer.Option("--format")] = ReportFormat.BOTH,
     fail_on: Annotated[FailOn, typer.Option()] = FailOn.NONE,
+    fail_on_emulated: Annotated[
+        bool, typer.Option("--fail-on-emulated", help=FAIL_ON_EMULATED_HELP)
+    ] = False,
+    allow_unaudited: Annotated[
+        bool, typer.Option("--allow-unaudited", help=ALLOW_UNAUDITED_HELP)
+    ] = False,
     verbose: Annotated[
         bool, typer.Option("--verbose", "-v", help="Show every case and written artifact.")
     ] = False,
@@ -766,11 +811,75 @@ def suite_command(
         result, output_dir=output_dir, written=written, verbose=verbose, quiet=quiet
     )
     if engine is Engine.DUCKDB:
-        typer.echo("DuckDB is an approximation; findings have not been checked on PostgreSQL.")
+        # DuckDB without --dialect emulates PostgreSQL (the 0.6 meaning of --engine duckdb)
+        typer.echo(_emulation_line(result.cases, dialect_name or "postgres"))
     if warning := domain_gate_warning(result.cases, fail_on):
         typer.echo(warning, err=True)
-    if any(policy_triggered(case, fail_on) for case in result.cases):
-        raise typer.Exit(EXIT_POLICY_TRIGGERED)
+    _finish_ci(result.cases, fail_on, allow_unaudited, fail_on_emulated)
+
+
+@record_app.command("publish")
+def record_publish_command(
+    source: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            file_okay=False,
+            help="The output directory of an audit: it holds audit-record.json and .md.",
+        ),
+    ],
+    destination: Annotated[
+        Path, typer.Argument(help="Where to put the record, for example in an eval repository.")
+    ] = Path(".isitright"),
+) -> None:
+    """Put the audit record (counts only) of an audit into a folder you can commit. The record
+    is checked against its model and written again, and its page is generated from it: nothing is
+    copied as it is. The salt that checks it stays in the output directory with the full report."""
+    try:
+        copied = publish_record(source, destination)
+    except (OSError, ValueError) as error:
+        typer.echo(f"Publish error: {error}", err=True)
+        raise typer.Exit(EXIT_INVALID_INPUT) from error
+    for path in copied:
+        typer.echo(f"Wrote {path}")
+    typer.echo(
+        f"Keep {RECORD_SALT} and the full report private; they are what proves the record. "
+        "Add *.salt to .gitignore."
+    )
+
+
+@record_app.command("verify")
+def record_verify_command(
+    record: Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)],
+    report: Annotated[
+        Path,
+        typer.Argument(
+            exists=True, dir_okay=False, readable=True, help="The full report (a report.json)."
+        ),
+    ],
+    salt_file: Annotated[
+        Path,
+        typer.Option("--salt-file", exists=True, dir_okay=False, help="The audit-record.salt."),
+    ],
+) -> None:
+    """Check that a record describes a full report: the counts, the settings, and the digest of
+    the cases, which needs the salt. Exit 0 when it does, 1 when it does not."""
+    try:
+        parsed = load_record(record)
+        audit = load_report(report)
+        problems = verify_record(parsed, audit, read_salt(salt_file))
+    except (OSError, ValueError) as error:
+        typer.echo(f"Verify error: {error}", err=True)
+        raise typer.Exit(EXIT_INVALID_INPUT) from error
+    if problems:
+        typer.echo("The record does not describe this report:")
+        for problem in problems:
+            typer.echo(f"  {problem}")
+        raise typer.Exit(EXIT_INTERNAL_ERROR)
+    typer.echo(
+        f"The record describes this report: {parsed.cases_audited} cases, "
+        "the same outcomes and the same digest of the cases."
+    )
 
 
 @sql_app.command("replay")
@@ -827,15 +936,69 @@ def export_command(
     typer.echo(f"Exported {len(cases)} eval case(s) to {output}")
 
 
+_ENGINE_LABELS = {"postgres": "PostgreSQL", "bigquery": "BigQuery", "presto": "Presto"}
+
+
+def _engine_label(dialect: str) -> str:
+    return _ENGINE_LABELS.get(dialect, dialect.capitalize())
+
+
+def _emulation_line(cases: Sequence[CaseReport], dialect: str) -> str:
+    """What DuckDB's emulation means for these findings, from the verification records, in three
+    states: confirmed on the native engine; checked there, where it disagrees in a different way;
+    and not confirmed. Not confirmed covers a ``NOT_VERIFIED`` record and a missing one alike: the
+    record does not say whether the native engine was reached (an unavailable host, verification
+    turned off, a timeout and a failed comparison are all ``NOT_VERIFIED``), so nothing here says
+    that it was not."""
+    label = _engine_label(dialect)
+    found = [
+        case
+        for case in cases
+        if case.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND
+        and case.execution_fidelity.found_on == "EMULATED"
+    ]
+    prefix = f"DuckDB is an approximation of {label}; "
+    if not found:
+        if nothing_audited(cases):
+            return prefix + "no findings were available for native confirmation."
+        return prefix + "no difference was found to check there."
+    confirmed = different = unconfirmed = 0
+    for case in found:
+        record = case.findings[0].fidelity.verification if case.findings else None
+        if case.execution_fidelity.verified_on:
+            confirmed += 1
+        elif record is not None and record.status == "DIFFERENT_CATEGORY":
+            different += 1
+        else:
+            unconfirmed += 1  # a NOT_VERIFIED record or none: not confirmed, whatever the reason
+    if confirmed == len(found):
+        return prefix + f"all {confirmed} finding(s) were confirmed on {label}."
+    hint = "" if dialect == "postgres" else " (use --confirm)"
+    # (count, phrase after "N finding(s)", phrase after "N" once a count has been named)
+    parts = [
+        (confirmed, f"were confirmed on {label}", "were confirmed there"),
+        (
+            different,
+            f"were checked on {label}, which disagrees in a different way (not confirmed)",
+            "were checked there, which disagrees in a different way (not confirmed)",
+        ),
+        (unconfirmed, f"were not confirmed on {label}{hint}", f"were not confirmed there{hint}"),
+    ]
+    named = [part for part in parts if part[0]]
+    phrases = [
+        f"{count} finding(s) {first}" if index == 0 else f"{count} {later}"
+        for index, (count, first, later) in enumerate(named)
+    ]
+    return prefix + " and ".join(phrases) + "."
+
+
 def _print_case_summary(result: CaseReport, output_dir: Path) -> None:
     """Explain a PostgreSQL or DuckDB check without requiring report-contract knowledge."""
     tested = result.search.executed
     version = (result.execution_fidelity.engine or "").partition(" ")[2]
     suffix = f" {version}" if version else ""
     dialect = str(result.extensions.get("sql", {}).get("target_dialect", "postgres"))
-    engine_label = {"postgres": "PostgreSQL", "bigquery": "BigQuery", "presto": "Presto"}.get(
-        dialect, dialect.capitalize()
-    )
+    engine_label = _engine_label(dialect)
     if result.execution_fidelity.found_on == "EMULATED":
         engine = f"DuckDB{suffix} (emulating {engine_label})"
     else:
@@ -856,17 +1019,23 @@ def _print_case_summary(result: CaseReport, output_dir: Path) -> None:
             if len(rows) > 5:
                 shown += f" (showing 5 of {len(rows)} rows)"
             typer.echo(f"  {label} returned: {shown}")
-        tiers = set(result.validity.tiers)
-        validity = (
-            "supplied domain rules passed"
-            if "DOMAIN_VALIDATED" in tiers
-            else "domain validity was not checked"
-        )
+        validity = {
+            "validated": "supplied domain rules passed",
+            "uncovered": (
+                "the supplied checks passed, but declared domain rules do not cover all the changes"
+            ),
+            "unestablished": (
+                "domain checks were supplied, but coverage of the evidence was not established"
+            ),
+            "none": "domain validity was not checked",
+            "unrecorded": "this report does not record whether a domain validator was supplied",
+        }[domain_rules(result)]
         checker = "DuckDB" if result.execution_fidelity.found_on == "EMULATED" else "PostgreSQL"
         typer.echo(f"{checker} accepted the supported schema; {validity}.")
         verification = finding.fidelity.verification
-        if verification is not None and verification.status == "VERIFIED" and dialect != "postgres":
-            typer.echo(f"Confirmed on {verification.engine} with the state inlined.")
+        if verification is not None and verification.status == "VERIFIED":
+            inlined = " with the state inlined" if dialect != "postgres" else ""
+            typer.echo(f"Confirmed on {verification.engine}{inlined}.")
         elif verification is not None and verification.status == "DIFFERENT_CATEGORY":
             typer.echo(
                 f"{verification.engine} also disagrees on this world, but in another way; the "
@@ -879,7 +1048,7 @@ def _print_case_summary(result: CaseReport, output_dir: Path) -> None:
             )
         elif result.execution_fidelity.found_on == "EMULATED":
             typer.echo(
-                "DuckDB is an approximation; this difference has not been checked on PostgreSQL."
+                "DuckDB is an approximation; this difference has not been confirmed on PostgreSQL."
             )
         typer.echo(f"Reproduction: {output_dir / 'counterexample.sql'}")
     elif status is DivergenceStatus.NOT_FOUND_WITHIN_BUDGET:
@@ -952,6 +1121,7 @@ def _print_suite_output(
                     f"  {marker} {case.case_id or 'unnamed':<{width}}  {_case_summary(case)}"
                 )
     typer.echo(f"Reports: {output_dir}")
+    typer.echo(record_line(output_dir, "suite_report.json"))
     if verbose and written:
         typer.echo("")
         typer.echo("Artifacts:")
@@ -1015,6 +1185,22 @@ def agents_run_command(
         typer.Option(min=1, help="Baseline runs, when they should differ from --trials."),
     ] = None,
     timeout: Annotated[float, typer.Option(min=0.001, help="Seconds per agent run.")] = 300.0,
+    seed: Annotated[
+        int,
+        typer.Option(
+            help="Seed for world generation, ranking and recorded per-run seeds. "
+            "Not passed to the external agent."
+        ),
+    ] = 0,
+    pass_env: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--pass-env",
+            help="An environment variable the agent receives, such as its model API key "
+            "(repeatable). The agent otherwise gets only PATH, HOME, the locale, temporary and "
+            "system folders and PYTHONPATH; see the docs for the list.",
+        ),
+    ] = None,
     max_worlds: Annotated[
         int,
         typer.Option(
@@ -1130,6 +1316,7 @@ def agents_run_command(
             k=trials,
             baseline_trials=baseline_trials,
             timeout_seconds=timeout,
+            seed=seed,
             trust_code=trust_code,
             max_worlds=max_worlds,
             attempts=attempts,
@@ -1145,6 +1332,7 @@ def agents_run_command(
             hints_file=hints,
             progress=progress.update,
             generation_progress=generation_progress,
+            pass_env=pass_env or [],
         )
         progress.finish()
     except (AgentsInputError, ScenarioError, OSError) as error:
@@ -1170,6 +1358,7 @@ def agents_run_command(
         typer.echo(f"Stopped: {stopping.run_stop_reason}.")
     typer.echo(f"Runs: {progress.runs}. Elapsed: {progress.elapsed()}.")
     typer.echo(f"Report: {output_dir / 'report.json'}")
+    typer.echo(record_line(output_dir))
     if case.divergence_status is DivergenceStatus.UNSUPPORTED:
         raise typer.Exit(EXIT_INVALID_INPUT)
     if case.divergence_status is DivergenceStatus.INCONCLUSIVE:

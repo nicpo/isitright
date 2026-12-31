@@ -54,7 +54,7 @@ def test_sqlite_example_suite_has_two_counterexamples_and_one_agreement(tmp_path
     )
     assert {case.case_id: case.divergence_status.value for case in suite.cases} == {
         "null-shortfall": "COUNTEREXAMPLE_FOUND",
-        "province-count": "COUNTEREXAMPLE_FOUND",
+        "invoices-by-region": "COUNTEREXAMPLE_FOUND",
         "equivalent": "NOT_FOUND_WITHIN_BUDGET",
     }
 
@@ -80,6 +80,7 @@ def _read(name: str) -> str:
     return (POSTGRES / name).read_text(encoding="utf-8")
 
 
+@pytest.mark.bundled_postgres
 @pytest.mark.skipif(not HAS_NATIVE, reason="optional PostgreSQL dependencies not installed")
 def test_postgres_quick_start_examples_find_the_documented_differences() -> None:
     from tests.pgcompat import check_postgres, check_postgres_suite

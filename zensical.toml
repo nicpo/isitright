@@ -1,11 +1,13 @@
 [project]
 site_name = "isitright"
-site_description = "Audit agent evals: find valid changes to the world under which a pass no longer holds."
+site_description = "Stress-test agent evals: Does your eval case still pass when the data changes?"
 site_url = "https://docs.isitright.ai/"
-repo_url = "https://github.com/isitright-ai/isitright"
-repo_name = "isitright-ai/isitright"
+repo_url = "https://github.com/nicpo/isitright"
+repo_name = "nicpo/isitright"
 edit_uri = "edit/main/docs/"
 copyright = "MIT licensed. Documentation for the latest isitright release."
+extra_css = ["assets/terms.css"]
+extra_javascript = ["assets/terms.js", "assets/commands.js", "assets/jsonl.js"]
 nav = [
   { "Home" = "index.md" },
   { "Get started" = [
@@ -14,7 +16,7 @@ nav = [
     { "Quick start: agents" = "get-started/agents.md" },
     { "Quick start: research" = "get-started/research.md" },
     { "Quick start: data analysis" = "get-started/data.md" },
-    { "Quick start: BigQuery and Presto/Trino" = "get-started/warehouses.md" },
+    { "Data warehouses (BigQuery and Presto/Trino)" = "get-started/data-warehouses.md" },
   ] },
   { "Onboarding with an LLM" = [
     { "What to automate" = "onboarding/index.md" },
@@ -24,6 +26,8 @@ nav = [
   ] },
   { "Concepts" = [
     { "Overview" = "concepts/index.md" },
+    { "What an audit shows and what it does not" = "limits.md" },
+    { "Glossary" = "glossary.md" },
     { "How an audit works" = "concepts/how-it-works.md" },
     { "Worlds and mutations" = "concepts/worlds-and-mutations.md" },
     { "Validity and fidelity" = "concepts/validity-and-fidelity.md" },
@@ -39,26 +43,40 @@ nav = [
     { "Audit a suite" = "sql/audit-a-suite.md" },
     { "Domain constraints" = "sql/domain-constraints.md" },
     { "Engines and large databases" = "sql/engines.md" },
-    { "BigQuery and Presto/Trino" = "sql/warehouses.md" },
+    { "Data warehouses (BigQuery and Presto/Trino)" = "sql/data-warehouses.md" },
+    { "Confirm a finding" = "sql/confirm.md" },
     { "Supported SQL" = "sql/supported-sql.md" },
   ] },
   { "Agents" = [
     { "Overview" = "agents/index.md" },
     { "Write a scenario" = "agents/write-a-scenario.md" },
+    { "Calibrate a scenario" = "agents/calibrate.md" },
     { "Run your agent" = "agents/run-your-agent.md" },
     { "Run an audit" = "agents/run-an-audit.md" },
     { "Third-party servers" = "agents/external-servers.md" },
   ] },
-  { "Data analysis" = "data.md" },
-  { "Research agents" = "research/index.md" },
+  { "Data analysis" = [
+    { "Overview" = "data.md" },
+    { "Run a data analysis audit" = "data/run.md" },
+  ] },
+  { "Research agents" = [
+    { "Research agents" = "research/index.md" },
+    { "Connect a research agent" = "research/connect.md" },
+    { "Interpret a research finding" = "research/interpret.md" },
+  ] },
   { "Guides" = [
+    { "Choose a live audit budget" = "guides/tune-live-audits.md" },
     { "Replay and export" = "guides/replay-and-export.md" },
+    { "Audit record" = "guides/audit-record.md" },
     { "Use in CI" = "guides/ci.md" },
     { "Write a mutator or host" = "guides/extending.md" },
     { "Write your own host (experimental)" = "write-your-own-host.md" },
   ] },
   { "Reference" = [
     { "CLI" = "reference/cli.md" },
+    { "SQL result comparison" = "reference/sql-comparison.md" },
+    { "Research changes and expected responses" = "reference/research-changes.md" },
+    { "Hint arguments" = "reference/hints.md" },
     { "Report schema" = "reference/report.md" },
     { "Python API" = "reference/python-api.md" },
   ] },

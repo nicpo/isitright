@@ -16,13 +16,15 @@ from typing import Annotated, Any
 import typer
 
 from isitright.core.evidence import (
+    ALLOW_UNAUDITED_HELP,
     EvidenceGrade,
     LiveFailOn,
+    ci_outcome,
     describe_graded_findings,
     domain_gate_warning,
-    policy_triggered,
 )
 from isitright.core.paths import UnsafePathError, contained_path
+from isitright.core.record import record_line
 
 research_app = typer.Typer(
     help="Audit research agents: documents planted, removed, superseded or retracted in a corpus."
@@ -78,6 +80,15 @@ def check_command(
         ),
     ] = None,
     trust_code: Annotated[bool, typer.Option("--trust-code", help=TRUST_HELP)] = False,
+    pass_env: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--pass-env",
+            help="With --agent-command: an environment variable the agent receives, such as its "
+            "model API key (repeatable). Nothing else beyond PATH, HOME, the locale, temporary "
+            "and system folders and PYTHONPATH is passed.",
+        ),
+    ] = None,
     hints: Annotated[
         Path | None,
         typer.Option(exists=True, dir_okay=False, help="Declared hints as JSON (a list)."),
@@ -147,6 +158,9 @@ def check_command(
             "domain-counterexample: a domain-validated counterexample."
         ),
     ] = LiveFailOn.NONE,
+    allow_unaudited: Annotated[
+        bool, typer.Option("--allow-unaudited", help=ALLOW_UNAUDITED_HELP)
+    ] = False,
 ) -> None:
     """Audit a research agent on mutated corpora."""
     from isitright.core.hints import hints_from_json
@@ -167,6 +181,8 @@ def check_command(
         raise _fail("Choose exactly one of --stand-in, --agent, --agent-command, --recorded-run.")
     if (agent or agent_command) and not trust_code:
         raise _fail("This runs an agent: pass --trust-code (see --help).")
+    if pass_env and agent_command is None:
+        raise _fail("--pass-env applies to --agent-command only.")
     if support_judge is not None and ":" in support_judge and not trust_code:
         raise _fail("A support judge of your own is code that runs here: pass --trust-code.")
     if output.exists():
@@ -204,7 +220,11 @@ def check_command(
             else:
                 assert agent_command is not None
                 subject = command_subject(
-                    _split(agent_command), research_task, audit.stats, timeout=timeout
+                    _split(agent_command),
+                    research_task,
+                    audit.stats,
+                    timeout=timeout,
+                    pass_env=pass_env or [],
                 )
             case = audit.check(subject)
         support_line = None
@@ -219,6 +239,7 @@ def check_command(
         audit.exports,
         audit.cannot_judge_rows,
         include_observed=export_observed,
+        sensitivity=audit.sensitivity_rows,
     )
     if record_runs is not None:
         record_runs.mkdir(parents=True, exist_ok=True)
@@ -232,10 +253,14 @@ def check_command(
         typer.echo(support_line)
     for path in written:
         typer.echo(f"Wrote {path}")
+    typer.echo(record_line(output))
     if warning := domain_gate_warning([case], fail_on):
         typer.echo(warning, err=True)
-    if policy_triggered(case, fail_on):
-        raise typer.Exit(EXIT_POLICY_TRIGGERED)
+    code, notes = ci_outcome([case], fail_on, allow_unaudited=allow_unaudited)
+    for note in notes:
+        typer.echo(note, err=True)
+    if code:
+        raise typer.Exit(code)
 
 
 def _attach_support(case: Any, judge: Any, audit: Any, recorded: Any, task: Any) -> str | None:

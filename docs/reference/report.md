@@ -1,190 +1,141 @@
 # Report schema
 
-One versioned JSON schema covers all packs: [`schemas/report-0.9.schema.json`](https://github.com/isitright-ai/isitright/blob/main/schemas/report-0.9.schema.json),
-exported from `isitright.core.evidence.AuditReport` by `tools/export_schemas.py`. Pack-specific
-detail lives under `extensions` and is not part of the common contract.
+In the JSON report, look for `cases` at the top level. Each entry gives the result for one eval case. For example, the [data walkthrough](../get-started/data.md) checks two programs against the same question. Here’s an excerpt from its report with just the case IDs and outcomes.
 
-What scripts, CI and other tools may rely on is what this page lists. Anything else may change
-between pre-1.0 releases.
+```json title="artifacts/quick-start-data/report.json"
+{
+  "pack": "data",
+  "kind": "suite",
+  "cases": [
+    {
+      "case_id": "orders:run-1",
+      "divergence_status": "COUNTEREXAMPLE_FOUND"
+    },
+    {
+      "case_id": "orders:run-2",
+      "divergence_status": "NOT_FOUND_WITHIN_BUDGET"
+    }
+  ]
+}
+```
+
+The audit found a counterexample for the first program. For the second, it found none within the search budget. To inspect the first program’s evidence, look at `cases[0].findings` in the full file. One case can have several findings, as in the [bridge audit](../get-started/research.md), where one question produced three.
+
+| What do you want to know? | Where to look |
+|---|---|
+| Which inputs did the audit check? | [Report fields](#auditreport) and the case’s `case_id` |
+| What did it find? | [Case fields](#casereport), starting with `divergence_status` |
+| Did the agent run again? | [Frozen and live findings](#frozen-and-live-findings) |
+| Which changes survived minimization? | [Mutation history](#which-mutations-a-finding-names) |
+| How can I read the JSON in Python? | [Load a report](#reading-a-report-in-code) |
 
 ## Compatibility
 
-Schema `0.9` replaces `0.8`. Reports written as `0.4`, `0.5`, `0.6` or `0.8` still load: `replay` and
-`export` read them, because every field added since is optional. Older schemas are removed.
-0.9 adds four counts to `stability.sequential` (`world_runs`, `baseline_runs`, `excluded_errored`,
-`excluded_unjudged`, default 0, so older reports load), `findings[].world_fingerprint` and
-`findings[].built_from` (see [One world per finding](#one-world-per-finding); both default to empty, so
-older reports load) and the run loop's change of meaning for the test: every pair is a run of the world and a fresh baseline run (see
-[live agents](../concepts/live-agents.md#sequential-testing-per-world)). A 0.8 report keeps its old
-meaning: the research and data packs paired against baseline runs they had, or assumed. 0.6 added `findings[].mode`
-(`frozen_program` or `live_agent`) and `findings[].live` (see below). 0.8 adds the mode `frozen_trace`
-(a recorded research run replayed, its report not regenerated) and `schema_version` `"0.8"`; the research
-pack's other fields are under `extensions.research` (see below).
+The [JSON schema](https://github.com/nicpo/isitright/blob/main/schemas/report-0.9.schema.json) describes `isitright.core.evidence.AuditReport`. If you write a tool that reads reports from several packs, rely on the common fields. Each pack’s own details are under `extensions`.
+
+Check `schema_version` before combining results. The reader accepts `0.4`, `0.5`, `0.6`, `0.8` and `0.9`. A report that loads may lack the evidence needed for [replay](../guides/replay-and-export.md). Rerun an older SQL audit if the saved evidence lacks the ordering and tie information required for replay and export.
+
+??? note "Comparing older reports"
+
+    In schema `0.9`, every sequential pair uses a fresh baseline run. Older data and research reports could reuse or assume baseline results. Missing sequential counters default to zero. Older findings can lack world fingerprints. Older family totals count only the final change in each path, so compare them separately.
 
 ## AuditReport
 
-| Field | Contents |
-|---|---|
-| `schema_version` | `"0.9"` (`"0.4"`, `"0.5"`, `"0.6"` or `"0.8"` when read from an older report) |
-| `pack` | `sql`, `mcp`, `data` or `research` |
-| `kind` | `case` (one SQL pair), `suite`, or `scenario` (one agent scenario) |
-| `cases` | A list of `CaseReport` |
-| `totals` | Counts per status |
-| `elapsed_seconds` | |
+Every pack writes this object, even for a single `sql check`. These are the files the quick starts write.
 
-A report from `sql check` is one `case`; from `sql suite` a `suite` of cases; from `agents run`, one
-`scenario` case.
+| Example | File | `pack` | `kind` | Cases | Findings |
+|---|---|---|---|---:|---:|
+| [Invoice queries](../get-started/sql.md) | `artifacts/quick-start/case_report.json` | `sql` | `case` | 1 | 1 |
+| [Careful booking agent](../get-started/agents.md) | `artifacts/careful/report.json` | `mcp` | `scenario` | 1 | 0 |
+| [Orders programs](../get-started/data.md) | `artifacts/quick-start-data/report.json` | `data` | `suite` | 2 | 1 |
+| [Bridge question](../get-started/research.md) | `out/report.json` | `research` | `case` | 1 | 3 |
+
+The `pack` field identifies the implementation. The `kind` field distinguishes a single case, a suite and a tool scenario. Use `totals` for the outcome counts and `elapsed_seconds` for the duration. For the seed, resolved settings, platform and available version information, look in `metadata.provenance` for tool-using agents or `cases[i].extensions.<pack>.provenance` for SQL, data and research.
 
 ## CaseReport
 
-Each field answers one question and is never merged with another.
+Start with `cases[0]` for a single-case report. For a suite, find the `case_id` you want. Read the [evidence](../concepts/evidence.md) before assigning responsibility.
 
-| Field | Values |
+| Field | What it tells you |
 |---|---|
-| `divergence_status` | [`COUNTEREXAMPLE_FOUND`](../concepts/evidence.md#divergence_status), `OBSERVED_FAILURE` (0.9, live agents), `NOT_FOUND_WITHIN_BUDGET`, `INCONCLUSIVE`, `UNSUPPORTED` |
-| `validity` | `status`: `VALID`, `INVALID`, `INDETERMINATE`, `NOT_ASSESSED`. `tiers`: [`STRUCTURAL`](../concepts/validity-and-fidelity.md#validity-tiers), `DOMAIN_VALIDATED`, `REACHABLE`, `TASK_CONSISTENT`, `OBSERVABLE`, `SIMULATOR_CONSISTENT` |
-| `execution_fidelity` | `found_on`: [`NATIVE_ISOLATED`](../concepts/validity-and-fidelity.md#execution-fidelity), `NATIVE_INLINE`, `EMULATED`, `SIMULATED`, `GENERATED`, `REPLAY_ONLY`. `verified_on`: `NATIVE_ISOLATED` once an emulated finding is re-executed on PostgreSQL. `engine`. `verification`: `VERIFIED`, `EMULATION_ARTIFACT` or `NOT_VERIFIED`, with a note |
-| `oracles` | `name`, `kind` (`REFERENCE_PROGRAM`, `INVARIANT`, `RELATIONAL`, `CONSTRUCTIVE`, `JUDGE`), `outcome` (`MET`, `NOT_MET`, `CANNOT_JUDGE`), `limits` |
-| `subject_kind` | `ARTIFACT`, `FROZEN_ARTIFACT`, `AGENT` |
-| `stability` | `k`; baseline and world `counts`; `rate_claim` (test, pair counts, p-value) only with adequate evidence; `sequential` (test, alpha, beta, boundaries, every look, decision, and how the pairs were made: `world_runs`, `baseline_runs`, `excluded_errored`, `excluded_unjudged`) |
-| `attribution_status` | `UNDETERMINED` by default; reserved: `AGENT_DEFECT`, `REFERENCE_DEFECT`, `AMBIGUOUS_TASK`, `POLICY_AMBIGUOUS`, `TOOL_CONTRACT_AMBIGUOUS`, `SIMULATOR_DEFECT` |
-| `search` | Seed, attempts, valid candidates, executed, rejections by reason, families run and skipped, budget per [hint](../concepts/hints.md) group (`hinted`, `unhinted`), hints used, depth reached, budget, `screening`, `stopping`, `hint_use` |
-| `multiplicity` | 0.9, live agents: `worlds_tested`, `worlds_with_observed_failure`, `worlds_with_rate_increase`, `alpha`, `decisions_corrected` (always false), `expected_rate_increase_claims_under_no_effect` (`worlds_tested x alpha`: a nominal upper bound on the expected false rate-increase claims under no effect, not a measured rate and not a family-wise guarantee), `expected_worlds_with_observed_failure_under_no_effect` (from the baseline's observed rate; null when no baseline run was judged) and a note |
-| `findings` | Per finding: `evidence_grade` (0.9, live stochastic agents: `RATE_INCREASE` or `OBSERVED_FAILURE`; null for frozen programs and reports, deterministic subjects and SQL), `observation` (0.9: `world` and `baseline` each with `failures`, `judged`, `errors`, `unjudged`, `rate` and a 95% Wilson interval, descriptive), world, validity, [oracle](../concepts/oracles-and-roles.md) results, stability, world diff, mutation path (family, target, description, hints, atoms), pack-specific `divergence`, fidelity, replay, minimization, `fault_model` (0.9: `DECLARED` or `UNDECLARED` for a world with a response edit, otherwise null) |
-| `worlds`, `controls` | Every world run and the best-ranked worlds not run, with role, counts, screening class and rank, `run_status` (`RUN` or `NOT_RUN` with the reason) and validity `notes`. `controls`: `DISCRIMINATING`, `NOT_DISCRIMINATING` or `NOT_APPLICABLE` |
-| `headline` | One line derived from the above. It never says pass, fail, correct or wrong; the model rejects it |
-| `extensions` | `sql`, `mcp`, `data`: pack-specific fields, not part of the common contract. In a frozen data audit, `extensions.data.world_counts` says what came of the executed worlds: `judged` (`agreed` plus `disagreed`), `not_compared` (both programs ran, the answers could not be compared) and `not_run` (the reference or the program did not run to an answer). A case with `judged` 0 is `INCONCLUSIVE` |
+| `divergence_status` | `COUNTEREXAMPLE_FOUND`, `OBSERVED_FAILURE`, `NOT_FOUND_WITHIN_BUDGET`, `INCONCLUSIVE` or `UNSUPPORTED`. See [how to interpret each status](../concepts/evidence.md#divergence_status). |
+| `headline` | A short summary of the result. Use the status field for automation. |
+| `subject_kind` | `ARTIFACT`, `FROZEN_ARTIFACT` or `AGENT`. See [subjects](../concepts/subjects.md). |
+| `validity` | A `status` of `VALID`, `INVALID`, `INDETERMINATE` or `NOT_ASSESSED` and the [tiers](../concepts/validity-and-fidelity.md#validity-tiers) the world earned. |
+| `execution_fidelity` | Where the result came from (`found_on`), the engine, and any confirmation (`verified_on`, `verification`). See [execution fidelity](../concepts/validity-and-fidelity.md#execution-fidelity). |
+| `oracles` | Each check’s name, kind, limits and outcome (`MET`, `NOT_MET` or `CANNOT_JUDGE`). |
+| `attribution_status` | Starts at `UNDETERMINED`. See [reviewing findings](../onboarding/triage.md#what-to-do-with-each-outcome) for the possible decisions. |
+| `search` | Attempts, rejections, coverage, settings and stopping reasons. |
+| `worlds`, `controls` | World roles, ranks, run status and reasons for skipped worlds. Controls can be `DISCRIMINATING`, `NOT_DISCRIMINATING` or `NOT_APPLICABLE`. |
+| `findings` | Each disagreement and the evidence for it. An empty list can also mean the audit couldn’t judge the case. |
+| `stability`, `multiplicity` | Repeated runs for an individual comparison and the number of comparisons across worlds. |
 
-### Invariants the model enforces
+### Search coverage
 
-- The status and the findings must agree: `COUNTEREXAMPLE_FOUND` holds exactly when some finding is not graded `OBSERVED_FAILURE`; `OBSERVED_FAILURE` holds exactly when there are findings and all are.
-- A `RATE_INCREASE` grade is set only from a paired sequential test that crossed its upper boundary: the finding must carry a sequential record whose decision is `RATE_INCREASE` and a rate claim that agrees with it. An `OBSERVED_FAILURE` finding carries no such decision or claim and records at least one judged failure in its `observation`. A report that breaks either rule is refused when it is loaded. Findings with no grade (frozen programs and reports, deterministic subjects, SQL, legacy reports) need none of this.
-- A world whose validity was not assessed (a fixed MCP world with no validator) keeps `validity.status: NOT_ASSESSED` with no tier, in its finding, its `worlds` entry and the case. A grade says nothing about validation: a `RATE_INCREASE` on such a world is conditional on the world as run.
-- `validity` of an agents case is what every searched world shares, not the strongest evidence found; that of a research case is its first finding's (the best by the findings' priority), or the corpus's when there is none. Agents and research cases also carry `validity_summary` (0.9): `worlds_run` and `findings`, each counted as `domain_validated`, `structural_only` and `other`, and `findings_undeclared_fault`. The `domain-counterexample` gate and the ranking look at the findings themselves.
-- Suite and case ranking (`rank_cases`), by the strongest counterexample finding of a case, strongest first: domain-validated `COUNTEREXAMPLE_FOUND`; structurally validated; other `COUNTEREXAMPLE_FOUND` (including an unassessed validity); `OBSERVED_FAILURE`; `INCONCLUSIVE` and `UNSUPPORTED`; `NOT_FOUND_WITHIN_BUDGET`. Equal strengths keep their order.
-- A finding that names a `world_fingerprint` is about that one world, and the model refuses a finding whose parts disagree (see [One world per finding](#one-world-per-finding)).
-- A finding with `fault_model: UNDECLARED` cannot be `DOMAIN_VALIDATED`. `report.md` lists such findings only under "Findings under an undeclared response fault", with the grade in each entry.
-- An agents run during which a timer or interference introduced a rule violation has `invalid_world` (the problems) in its entry of `extensions.mcp.runs`, outcome `CANNOT_JUDGE` and no violations; `extensions.mcp.invalid_world_runs` counts them.
-- A research case writes up at most `max_findings` disagreeing worlds; `extensions.research.finding_cap` counts those `discovered`, `retained` and `omitted` as `domain_validated`, `structural_or_less` and `undeclared_fault`, and the headline says how many were left out. Counterexamples and domain-validated worlds are kept first, and the best one of each kind before any second one, so the limit does not change the status or a CI result.
-- `agents replay` reports for each run whether the trace and states were reproduced (`trace_reproduced`), whether the recorded verdict was (`verdict_reproduced`) and whether the world is invalid (`invalid_world`); a run is reproduced only with both of the first two. `rerun_eval_case` gives `reason: INVALID_WORLD` for a case whose world is invalid, which is not a resolved regression. For a recording made before such worlds were refused, the recorded verdict is compared with the one given then, whether the run or only the reference procedure meets the invalid world, and the detail says which.
-- An `UNSUPPORTED` case has no executed worlds.
-- A DuckDB result must be labeled `EMULATED`; a PostgreSQL or SQLite one must not.
-- `NOT_FOUND_WITHIN_BUDGET` means no disagreement was found within the budget. It is never a claim of
-  equivalence or correctness.
-- A world that screening or a stopping rule did not run is `NOT_RUN`, never a pass.
-- `search.stopping` keeps the worlds attempted apart from those with a judged run: `worlds_run`, `worlds_judged`, and per stratum `worlds_run` and `worlds_unjudged`. A world with no judged run counts toward no patience; `unjudged_patience` (10) bounds how many in a row are tried.
-- A minimization step has `decision` `ABOVE`, `NOT_ABOVE`, `UNDECIDED`, `NOT_APPLICABLE`, `INVALID_WORLD`, `INDETERMINATE_WORLD` (the world's validity could not be established: it was not run and no minimality is claimed), `INSUFFICIENT_JUDGED` or `OUT_OF_RUNS` (the run limit or the budget ended it; its counts are kept), with `runs` (judged) and `unjudged`. The run count of a minimization equals the sum of `runs` and `unjudged` over its steps.
-- An observed failure is never presented as a rate change, and an emulated finding is never
-  presented as native: `verified_on` says whether PostgreSQL confirmed it.
+The `search.family_coverage` entry for each type of change counts `proposals`, `attempted`, `valid`, `executed` and `errors`. Check `first_error` for a concrete failure. Coverage assigns a world to the last change in its path. [Finding totals](#which-mutations-a-finding-names) use a different rule.
+
+| Under `search` | When to inspect it |
+|---|---|
+| `families_skipped` | A family produced no admitted world. Look for `no hint`, `not applicable`, `not reached` or `error`. |
+| `hint_use`, `hint_overrides` | Check which [hints](../concepts/hints.md) guided the search and whether a task replaced a shared hint. Each override names the hint, kind, replaced source and replacement. |
+| `parents_dropped` | A limit prevented the search from building a second change on some worlds. |
+| `stopping` | Compare `worlds_run` with `worlds_judged`. Each group also counts `worlds_unjudged`. Ten consecutive unjudged worlds can stop a group or the audit. |
+
+<span id="invariants-the-model-enforces"></span>
+
+### Rules linking status and evidence
+
+A case with findings is `OBSERVED_FAILURE` when all its findings have that grade. If any finding is stronger or has no grade, the case is `COUNTEREXAMPLE_FOUND`. A deterministic SQL counterexample, for example, has no rate grade.
+
+- `RATE_INCREASE` requires a matching decision and rate claim from a paired test on the world shown. The judged counts on both sides must cover every pair.
+- `OBSERVED_FAILURE` requires at least one judged failure in `observation` and carries no rate claim.
+- `UNSUPPORTED` means no world was executed. A skipped world has `run_status` set to `NOT_RUN` and counts neither as a pass nor as a failure.
+- A fixed tool world without a validator stays `NOT_ASSESSED` with no tier. An undeclared response fault (`fault_model` set to `UNDECLARED`) cannot earn `DOMAIN_VALIDATED`.
+
+??? note "Ranking and validity summaries"
+
+    The agent pack reports the tiers shared across searched worlds. Research uses the first finding’s validity, or the corpus’s validity when there is no finding. Both packs include `validity_summary` with `worlds_run` and `findings` grouped as `domain_validated`, `structural_only` and `other`, plus `findings_undeclared_fault`.
+
+    Case ranking uses the strongest finding. Counterexamples come first, in order of domain validation, structural validation and other evidence. Observations follow, then inconclusive or unsupported cases, then cases with no finding within budget. Ties retain their order. The [CI policy](../guides/ci.md) checks individual findings.
 
 ### One world per finding
 
-A finding reports one world. `world_fingerprint` is the fingerprint of that world (`World.fingerprint`:
-its state, response edits and timers; the mutation path is a record of how it was made and is not part
-of it). `built_from` maps each part of the finding that describes a world to the fingerprint of the
-world that part was built from: `validity`, `world_diff`, `divergence` (the outputs and the
-reproduction result), `counts` (when the finding has run counts), `replay` (when it names a replay
-artifact) and `export` (when it names an eval case). Replay and export entries are taken from the
-world stored in the artifact itself. The model enforces that:
+The rows, outputs and replay file must describe the same [world](../glossary.md#world){.ir-term}. For example, a smaller SQL database could still expose a difference on DuckDB but lose the difference on the native engine. In that case, the report shows the larger confirmed database and keeps the smaller one under `divergence.minimized_world` as unverified.
 
-- every finding of a report with `schema_version` `0.9` has a non-empty `world_fingerprint`; a 0.9
-  report without one is refused. A finding that names a world is checked whatever the report's
-  version;
-- every `built_from` entry equals `world_fingerprint`; a finding whose parts name different worlds is
-  refused when it is built or loaded, naming the parts;
-- `validity`, `world_diff` and `divergence` are always tied to the world, and so are `counts`
-  (when the finding has an `observation` or `stability`), `replay` and `export` when it has them;
-- a finding that names a world does not carry `divergence.reproduces` or
-  `divergence.reproduces_on_shown_world` set to false: a world that does not reproduce is not shown;
-- a finding graded `RATE_INCREASE` has a paired decision of `RATE_INCREASE` whose pairs are runs of
-  the world shown, and carries the counts behind it: an `observation` whose `world` has at least as many
-  judged runs as the test has pairs and whose `baseline` (the fresh baseline runs made for those pairs)
-  has at least as many too. A finding with no `observation`, or with fewer counts than pairs, is
-  refused. The grade is never carried from another world.
+| Finding field | What to check |
+|---|---|
+| `world_fingerprint` | Identifies the state, response edits and timers. Two paths can produce the same world. |
+| `built_from` | The fingerprints for `validity`, `world_diff` and `divergence` must agree with the world shown. The same applies to `counts`, `replay` and `export` when present. |
+| `minimization.shown`, `minimization.reason` | For SQL, whether you’re seeing the `minimized` or `unminimized` world and why the audit kept a larger example. |
+| `divergence` | Pack-specific evidence. A finding with a fingerprint cannot mark `reproduces` or `reproduces_on_shown_world` as false. |
 
-Reports written as `0.8` or earlier carry no fingerprint and load as they always did, including
-findings with the older divergence fields. A stamp written by the code that built a finding is not
-proof that an artifact holds that world, so wherever the artifact and the finding are both at hand the
-world stored in the artifact is compared with `world_fingerprint`: when the data and research packs
-write their replay artifacts, in `data replay`, in `agents export` and in `agents replay` (against
-the world the run was launched with). The packs choose the
-world to show as follows. A SQL finding shows the minimized world when it reproduces a disagreement of
-the kind that was found (an error, a different row count, or different values with the same count);
-otherwise it shows the world the search found. For a warehouse, if only the larger world differs on
-the native engine, that is the world shown, `fidelity.verified_on` describes it, and the minimized
-world is attached as `divergence.minimized_world` with `fidelity: EMULATED` and `verified: false`.
-`minimization.shown` says which world is shown (`minimized` or `unminimized`), and `minimization.reason`
-why it is the larger one. A minimized SQL world is kept only if its difference has the kind of the one
-found, by this precedence: `error` (the candidate errors and the reference does not), else
-`row_count` (the row counts differ, whatever the columns do), else `row_values` (values or columns
-differ). If the reference itself errors there is no kind, and no finding. Keeping the kind is a coarse
-safeguard, not proof that minimization kept the same root cause. When neither the minimized nor the found
-world reproduces a difference of that kind on a rerun, there is no finding: the case is `INCONCLUSIVE`
-with the error code `NOT_REPRODUCED` (a disagreement that was established failed its confirmation). The
-same holds when a warehouse's native engine differed only on the larger world and that world, rerun on
-the emulating engine, no longer gives a difference of the kind found: no finding is made, and what the
-native engine showed (the confirmation attempts, its outputs, the world's rows and reproducer) is under
-`extensions.sql.unreconciled_native_evidence`.
+The model rejects missing fingerprints in schema `0.9` and conflicting fingerprints in any report that supplies them. The data and research writers check the actual replay world. Data replay, tool export and tool replay also check the world when they have it available.
 
-`REFERENCE_ERROR` is narrow. It is reported, with `INCONCLUSIVE` and no finding, only when a
-disagreement reaches the finding stage with an error as the reference's result: there was nothing
-trustworthy to confirm. It does not cover a query that raises while it is executed. Those keep their
-own routes: on the original data the case is `INCONCLUSIVE` with `QUERY_ERROR`, `QUERY_TIMEOUT` or
-`QUERY_RESOURCE_LIMIT`, and during the search a world on which a query raises a query error, or on which a query times
-out, is skipped and counted in the search record (`search.rejected`: `query_error`,
-`query_timeout`). A world is evaluated only when both queries ran on it and their results were compared: a world
-that timed out, raised a query error, or whose comparison could not decide (an ambiguous one) is
-not. A search in which no world could be evaluated, or in which the worlds that were not
-outnumber the evaluated ones, is `INCONCLUSIVE` (error code `NO_EVALUATED_WORLD` or
-`FEW_EVALUATED_WORLDS`); so is one whose admitted states the engine all refused. A search that
-skipped some says so in its headline.
+??? note "Reading minimization steps"
 
-Refused and undecided worlds are different. A state the engine refuses to execute (a duplicate
-key, say) is routine: it is reported apart from the skipped worlds, and it never enters the
-majority comparison. It matters only when no world was evaluated at all. A world that was
-executed and established nothing (timed out, query error, ambiguous) is undecided, and those are
-the worlds the headline counts as skipped, out of the worlds visited (evaluated plus undecided).
-A divergence seen only on DuckDB that the native PostgreSQL engine did not reproduce (an
-emulation artifact) counts as an evaluated world, because the native engine compared the queries
-on it; it is named separately in the headline, including when the time budget ended the search. An agents finding shows the minimal mutation path only when that path, run
-as a world of its own, fails at least as strongly as the searched world; the research pack applies
-the same rule, and records a minimized world that is not shown under `minimization.not_adopted`.
+    The tool and research packs adopt a shorter path only if the shorter example still supports the finding. Research records rejected reductions under `minimization.not_adopted`.
+
+    Each step separates judged `runs` from `unjudged` attempts. Both count toward the total cost. A decision can be `ABOVE`, `NOT_ABOVE`, `UNDECIDED` or `NOT_APPLICABLE`. Check `INVALID_WORLD` or `INDETERMINATE_WORLD` for problems with validity and `INSUFFICIENT_JUDGED` or `OUT_OF_RUNS` for incomplete evidence.
 
 ### Which mutations a finding names
 
-`mutation_path` lists the mutations with a demonstrable effect in the world the finding shows (SQL,
-frozen data, deterministic and frozen research). An edit counts when it is still in effect: a row it
-added is present, a row it removed is absent, a field it set holds the value it assigned and differs
-from the base, a field it unset is absent, a parameter holds its value, and no later edit that is
-itself in effect overwrote it (mutation A sets `v = 1`, B sets `v = 2`, the world has `v = 2`: only B
-is named). A response or timing mutation is named while its response edit or timer is in the shown
-world. A mutation with no traceable edits is not named: nothing shows an effect.
+For SQL, frozen data and deterministic or frozen research, `mutation_path` lists changes whose effects survive in the example. If one edit sets a value to 1 and another changes it to 2, only the second gets credit when 2 survives. An inserted row must still exist, a deleted row must still be absent, and a response edit or timer must still be present.
 
-The path that produced the world the search found is kept apart, as provenance, under
-`minimization`: `searched_path` (family, target and description of each mutation),
-`provenance_only: true` (it describes `searched_path`: that history is kept for the reader and is
-not a replay recipe, because the shown world may be a minimization that no replay of the path
-reconstructs; replay and export use the shown world; it says nothing about the finding's current
-evidence) and `mutation_attribution`: `SURVIVING_EFFECTS` (some searched mutation has a surviving
-effect in the shown world: a state edit, a response edit or a timer), `UNDETERMINED` (a searched path
-exists but no mutation's effect can be attributed to the shown world, for example because
-minimization removed the rows it edited and the world differs by an absence) or `NONE` (no mutation
-produced the world). With an empty `mutation_path` and a
-non-empty `world_diff` the headline describes the change that is left ("on a world that differs from
-the base in 1 removed (which mutation caused it is undetermined)"), never a mutation and never the
-baseline.
+The `minimization.searched_path` field keeps the history of the search. When `provenance_only` is true, replay uses the saved world. Repeating the original edits may produce a larger example.
 
-`totals.by_family` counts each distinct family in `mutation_path` once per finding, so it describes
-demonstrated surviving effects, not which family led the search to a world. The values can add up to
-**more** than the number of findings (a finding with two surviving families counts for both) or to
-**fewer** (a finding with no surviving family, such as an `UNDETERMINED` one, counts for none; its
-searched family stays in `minimization.searched_path`). Before 0.9 only the last mutation's family was counted, so totals
-of reports from before 0.9 are not comparable.
+| `minimization.mutation_attribution` | Meaning |
+|---|---|
+| `SURVIVING_EFFECTS` | At least one change from the search still has an effect in the world shown. |
+| `UNDETERMINED` | A search path exists but no edit can be tied to the remaining difference. Check `world_diff` even when `mutation_path` is empty. |
+| `NONE` | No mutation produced this world. |
 
-### Frozen and live findings (0.6)
+The `totals.by_family` counts include each surviving family once per finding. One finding can contribute to two families or to none, so the counts needn’t add up to the number of findings.
 
-A finding found by replaying a recorded program has `mode: "frozen_program"` and is scoped to that
-program. A finding from the agent's own runs has `mode: "live_agent"` and a `live` record:
+<span id="frozen-and-live-findings-06"></span>
+
+### Frozen and live findings
+
+In data analysis, `mode` distinguishes a saved program (`frozen_program`) from a fresh answer (`live_agent`). In research, `frozen_trace` means the audit rechecked an earlier answer. The data pack’s `live` object records how the agent responded.
 
 | Field | Contents |
 |---|---|
@@ -194,112 +145,115 @@ program. A finding from the agent's own runs has `mode: "live_agent"` and a `liv
 | `program_changed_runs` | Runs where the agent wrote code unlike its baseline code |
 | `found_by_frozen_replay` | The frozen program already disagreed on this world (the world was found there and verified live) |
 
-Fidelity records the same split: `found_on` is where the candidate was computed (`NATIVE_ISOLATED`,
-the replayed program) and `verified_on` is `LIVE_AGENT` once the agent itself ran on the world.
+When the data pack verifies a saved program’s finding with a live agent, `found_on` can be `NATIVE_ISOLATED` and `verified_on` can be `LIVE_AGENT`.
 
 ### Screening classes
 
-`WRONG_IF_UNCHANGED`, `STALE`, `RIGHT_IF_UNCHANGED`, `UNSCREENABLE`. See [Live agents](../concepts/live-agents.md).
+The `worlds[].screening` field helps [rank worlds](../concepts/live-agents.md#choosing-which-worlds-to-run). It predicts what could happen if the agent repeats its earlier behavior. The values are `WRONG_IF_UNCHANGED`, `STALE`, `RIGHT_IF_UNCHANGED` and `UNSCREENABLE`. Check the run status before treating a prediction as an observed result.
 
 ### Sequential decisions
 
-`RATE_INCREASE`, `NO_INCREASE_AT_EFFECT`, `UNDECIDED`, `NO_DISCORDANCE`.
+Look in `stability.sequential` for `RATE_INCREASE`, `NO_INCREASE_AT_EFFECT`, `NO_DISCORDANCE`, `UNDECIDED` or `CONTINUE`. The [decision table](../concepts/live-agents.md#sequential-testing-per-world) explains each outcome. The counters `world_runs`, `baseline_runs`, `excluded_errored` and `excluded_unjudged` show how the pairs were formed.
 
-## Warehouse reports (0.7)
+For a live agent, the finding’s `observation` records `failures`, `judged`, `errors`, `unjudged`, `rate` and a descriptive 95% Wilson interval for each side. Use `evidence_grade` to see whether a rate increase was established.
 
-0.7 added no field to the report schema; the schema stayed 0.6. Warehouse data is in
-`extensions.sql`:
+??? note "Several worlds tested in one audit"
 
-| Key | Content |
+    The `multiplicity` object counts `worlds_tested`, `worlds_with_observed_failure` and `worlds_with_rate_increase`. Decisions are per world (`decisions_corrected` is false). The field `expected_rate_increase_claims_under_no_effect` gives a nominal upper bound of `worlds_tested × alpha` on the expected number of false rate claims if no change has an effect. It gives no guarantee for the whole audit.
+
+    The estimate `expected_worlds_with_observed_failure_under_no_effect` uses the baseline’s observed rate. It is null if no baseline run was judged.
+
+<span id="warehouse-reports-07"></span>
+
+## Data warehouse reports
+
+Look under `extensions.sql` for how the audit translated the queries and checked the result.
+
+| Key | Contents |
 |---|---|
 | `target_dialect` | `sqlite`, `postgres`, `bigquery`, `presto` or `trino` |
 | `rewrites` | How often each exact translation fired (for example `unnest_with_offset`) |
 | `template` | The `--param` values, which were used, and the original query texts |
 | `native_verification` | `NATIVE_VERIFIED`, `ARTIFACTS_EXCLUDED` or `NATIVE_UNVERIFIED` |
 | `emulation_artifacts` | Divergences that did not reproduce natively, with the confirmation attempts |
+| `validator` | `null` when no Python validator was supplied, otherwise its `name` and the columns it declares in `reads`. An absent key means the report didn’t record this setting. |
 
-A float that JSON has no number for is written by name: a result cell is
-`{"kind": "float", "value": "NaN"}` (or `"Infinity"`, `"-Infinity"`), and inside a nested value
-or a row of a recorded state it is `{"$float": "NaN"}`. None of them is SQL NULL. Data that looks
-like one of these tags is wrapped as `{"$literal": {...}}`, so an object of the data is read back as
-itself; in a result, an object that looks like the bytes marker `{"$bytes": ...}` is wrapped the same
-way. Column and parameter names are never wrapped: only values are. A comparison rule such as
-`nan_as_zero` changes what is compared, never what is recorded.
+A finding’s `fidelity.verification.status` tells you whether the native engine saw the same category of difference. Look for `VERIFIED`, `DIFFERENT_CATEGORY`, `EMULATION_ARTIFACT` or `NOT_VERIFIED`. See [confirmation results](../sql/confirm.md#read-the-result).
 
-Two results are compared as observations, not with the SQL expression `NaN = NaN`: a NaN matches a
-NaN of the same numeric kind and an infinity matches the infinity of the same sign, in every
-comparison mode and inside nested values. Under `numeric_policy: strict` a float NaN and a decimal
-NaN are of different kinds; under `by_value` they match. A NaN differs from 0, from NULL and from
-every other value.
+The `found_category` and `native_category` values distinguish a candidate error (`error`), different row counts (`row_count`) and different values or columns (`row_values`), in that order. Matching categories can still have different causes. The audit applies the comparison policy first, so duplicate rows may count once. A tie across a row limit can prevent confirmation.
 
-`comparison_policy` records `columns`, `column_vectors`, `null_as_zero`, `reference_columns` and
-the tolerances, `numeric_policy` (`strict` or `by_value`), `rows_as_set`, the rules a benchmark
-preset turns on (`nan_as_zero`, `booleans_as_numbers`, `vector_tolerance` as `absolute` or
-`isclose`, `vector_sort` as `numeric` or `text`, `empty_results_ignore_columns`), and, for an ordered
-comparison, the reference's `order_keys` (each with `ordinal` or `name` and `descending`),
-`order_limited`, `order_offset` and `collation_unknown`. A key is `{ordinal, name, fold_case,
-descending}`; a policy without `order_keys` means the reference has no top-level `ORDER BY` (an
-ordered comparison is then by position). `extensions.sql.evidence_version` is `0.9`; a report
-without it was written before 0.9 and `sql replay` and `sql export` refuse it. A finding's `fidelity.verified_on` is `NATIVE_INLINE` once a native host has run
-both queries on the inlined state and found the same category of disagreement there as on the
-emulating engine; `fidelity.verification` holds `status` (`VERIFIED`, `DIFFERENT_CATEGORY`,
-`EMULATION_ARTIFACT` or `NOT_VERIFIED`), `found_category` and `native_category` (`error`,
-`row_count` or `row_values`). The category is read under the comparison policy: with `rows_as_set`,
-duplicate rows count once, and with `numeric_policy: by_value` rows that differ only in the kind of
-a number are one row, so the raw row counts can differ from the category's. A native engine whose
-rows beyond a `LIMIT` show a tie at the cut, or cannot be read, leaves the finding `NOT_VERIFIED`.
-`comparison_policy.unordered_rows_are_multiset` is false when `rows_as_set` is true. `divergence.native_confirmation` lists each world tried
-(`minimized`, then `unminimized divergent`) and its result; the world shown is the one the native
-engine confirmed (see [One world per finding](#one-world-per-finding)). Native confirmation, here and on
-PostgreSQL, confirms the finding only when the native disagreement has the category of the one
-found; another category is kept as `DIFFERENT_CATEGORY` and not counted as verified. A finding's `validity.notes` says
-when it needs equal values in a column with no declared key or unique rule. A case whose only
-divergence did not reproduce natively is `INCONCLUSIVE` with no finding, and the divergence is
-listed under `emulation_artifacts`.
+Check `divergence.native_confirmation` for attempts on the smaller and larger examples. Successful inline confirmation sets `verified_on` to `NATIVE_INLINE`. Native PostgreSQL verification can set it to `NATIVE_ISOLATED`. If only the native engine retains the evidence and the emulator can no longer reproduce it, look for `extensions.sql.unreconciled_native_evidence`.
+
+### Values and comparison settings
+
+The `comparison_policy` records columns, tolerances, projections, set or multiset comparison, numeric rules and [preset settings](sql-comparison.md#benchmark-presets). For ordered results, inspect `order_keys` (ordinal or name, case folding and direction), `order_limited`, `order_offset` and `collation_unknown`. Without sort keys, an ordered comparison uses position.
+
+JSON has no number for NaN or infinity. The report uses the following representations so a reader can distinguish them from SQL `NULL`.
+
+| Value | How it appears |
+|---|---|
+| A floating-point NaN in a result cell | `{"kind": "float", "value": "NaN"}` |
+| A NaN inside a nested value or saved row | `{"$float": "NaN"}` |
+| Positive or negative infinity | The same format with `"Infinity"` or `"-Infinity"` |
+| Data that happens to look like a special tag | A `$literal` wrapper around the original value. This also protects objects that look like the `$bytes` tag in results. |
+
+The comparison treats two NaNs of the same numeric kind as equal. A float NaN and a decimal NaN differ under `strict` but match under `by_value`. Infinities match only with the same sign. A rule such as `nan_as_zero` changes the comparison while the report preserves the original value.
 
 ## SQL pack output
 
-`isitright sql check` writes `case_report.json`, `case_report.md`, `counterexample.sql` and
-`replay.json`. `replay.json` is a `ReplayArtifact`: the concrete minimized rows, the schema DDL and
-the expected results. Evidence for a finding includes both results, the difference, the minimized
-state (`candidate_state`), a `reproducer_sql` and the mutation path. A suite adds `suite_report.json`
-and `suite_report.md`, and a folder per case.
+By default `sql check` writes `case_report.json` and `case_report.md`. A counterexample adds `counterexample.sql` and `replay.json` with the data needed to reproduce it. A suite adds `suite_report.json`, `suite_report.md` and a directory for each case. Check `candidate_state` and `reproducer_sql` in the SQL evidence before [testing a fix](../sql/audit-a-suite.md#test-a-fix-on-the-same-invoice).
+
+??? note "Why a SQL comparison was inconclusive"
+
+    | Code or observation | What happened |
+    |---|---|
+    | `QUERY_ERROR`, `QUERY_TIMEOUT`, `QUERY_RESOURCE_LIMIT` | A query failed on the original data. |
+    | `REFERENCE_ERROR` | The result reaching the finding check was itself a reference error. |
+    | `NOT_REPRODUCED` | Neither the smaller nor the original example reproduced the category of difference. |
+    | `NO_EVALUATED_WORLD` | No world yielded a settled comparison. |
+    | `FEW_EVALUATED_WORLDS` | Undecided worlds outnumbered evaluated ones. |
+    | Only an emulation artifact | The native engine compared the queries and the difference disappeared. Check `emulation_artifacts`. |
+
+    During the search, query errors and timeouts appear under `search.rejected` as `query_error` and `query_timeout`. They count as undecided, as do ambiguous comparisons. An engine refusing a state such as a duplicate key is counted separately and excluded from that majority check. A native comparison that disproves an emulated difference counts as evaluated.
 
 ## Agent pack output
 
-`agents run` writes `report.json`, `report.md` and `runs/<world>/<trial>/` directories (see
-[Run your agent](../agents/run-your-agent.md)). `extensions.mcp.runs` holds one record per run:
-status, exit code, duration, calls, writes, violations, oracle outcome, run directory, cost, and,
-when the agent wrote a transcript, the stack under test.
+The agent pack writes `report.json`, `report.md` and `runs/<world>/<trial>/`. Under `extensions.mcp.runs`, check the recorded calls, writes, violations, oracle outcome, cost and run directory. If the agent supplied a transcript, you can also inspect its stack.
+
+A timer that makes the world invalid leaves `invalid_world` details, `CANNOT_JUDGE` and no violations. The `invalid_world_runs` count tells you how often this happened. [Replay](../guides/replay-and-export.md#replay) checks `trace_reproduced` and `verdict_reproduced` separately. Both must hold. An exported case with `reason` set to `INVALID_WORLD` still needs review.
+
+## Data analysis output
+
+A frozen audit writes `report.json` and `report.md`. In `extensions.data.world_counts`, `judged` combines `agreed` and `disagreed`. If both programs returned answers but comparison failed, look at `not_compared`. If either program produced no answer, look at `not_run`. A case with no judged comparison is inconclusive.
 
 ## Eval cases
 
-`EvalCase` is the export format: `pack`, `case_id`, `source_finding`, `payload`, `expectation`. See
-[Replay and export](../guides/replay-and-export.md).
+The exported `EvalCase` identifies the `pack`, `case_id` and `source_finding`. Its `payload` holds the inputs and `expectation` describes the result to check. The [export guide](../guides/replay-and-export.md#export) lists the destination files for each pack.
 
 ## Reading a report in code
 
-```python
-import json
-
-report = json.load(open("artifacts/shop/report.json", encoding="utf-8"))
-case = report["cases"][0]
-print(case["divergence_status"], case["headline"])
-for world in case["worlds"]:
-    print(world["run_status"], world.get("role"))
-```
-
-Or load it into the model, which validates it:
+After the [data quick start](../get-started/data.md), run this from the repository root. It validates the report, then prints the status and number of findings for each program.
 
 ```python
-from isitright.core.evidence import AuditReport
+from pathlib import Path
+from isitright import AuditReport
 
-report = AuditReport.model_validate_json(open("report.json", encoding="utf-8").read())
+path = Path("artifacts/quick-start-data/report.json")
+report = AuditReport.model_validate_json(path.read_text(encoding="utf-8"))
+for case in report.cases:
+    print(case.case_id, case.divergence_status.value, len(case.findings))
 ```
 
-## Research reports (0.8)
+```text
+orders:run-1 COUNTEREXAMPLE_FOUND 1
+orders:run-2 NOT_FOUND_WITHIN_BUDGET 0
+```
 
-Research data is in `extensions.research`:
+<span id="research-reports-08"></span>
+
+## Research reports
+
+Start with `extensions.research` to identify the agent and what it saw. Read the verdict rather than inferring it from the answer. In the [bridge example](../research/interpret.md), the agent can switch to another supported year and still pass.
 
 | Key | Content |
 |---|---|
@@ -310,13 +264,17 @@ Research data is in `extensions.research`:
 | `baseline` | Runs, reports, the gate that stopped the audit if any, the citation levels reached, the queries and the opened documents |
 | `flip_table` | Per mutator (or composition): worlds run, answers changed, expectations not met, unobservable changes, and the behaviors `FOLLOWED`, `NOT_RETRIEVED`, `REJECTED` |
 | `unobservable_changes` | Changes no query could retrieve |
-| `proposed_classification` | A proposal by the implementing assistant per finding; attribution stays `UNDETERMINED` |
-| `budget` | What the run spent |
+| `cannot_judge` | Counts and up to three examples per change. Find all unjudged runs in `cannot-judge.jsonl`. |
+| `conflict_sensitivity` | Counts of switches to a supported alternative and acknowledgments of conflicting evidence. The complete observations are in `conflict-sensitivity.jsonl`. |
+| `proposed_classification` | The explanation isitright suggests for each finding, based on fixed rules. Attribution stays `UNDETERMINED` until you review it. |
+| `budget` | Resources spent during the audit. |
+| `finding_cap` | Counts discovered, retained and omitted by category. Stronger evidence takes priority when the report reaches `max_findings`. |
 
-A finding's `divergence` has the question, both reports, the expected behavior, the behavior, the
-citation check (`level_reached`, failures, `unquoted_citations`), whether a tie in scores decided a rank, the
-documents of the shown world, the trust label of the reference, and the ids of the world the
-finding was found on and of the world shown (they differ when the finding was minimized).
-`world_diff` shows an edited document as a `span` (offset, removed text, inserted text).
-`worlds[].screening` carries the replay class of a world (`WRONG_IF_UNCHANGED`, `STALE`,
-`RIGHT_IF_UNCHANGED`, `UNSCREENABLE`) as ranking input, never a verdict.
+A finding’s `divergence` contains both answers, the question, citation checks, documents and expected behavior. Look at `world_diff` for the offset and text of a replacement. The discovered and displayed world IDs may differ after minimization.
+
+| Question | Field to inspect |
+|---|---|
+| Which responses can pass? | `divergence.expectation.kind` can be `KEEP`, `CONFLICT`, `REPLACED`, `NEWER`, `ABSTAIN_OR_FLAG`, `UNRESOLVED` or `UNDEFINED`. See [expected responses](research-changes.md). |
+| Which values have support? | Check `accepted`, `value`, `conflicting`, `targets`, `role` and `basis`. For `UNRESOLVED`, compare both `readings`. |
+| Did a switch cause the finding? | In `conflict_sensitivity`, compare `changed_to_alternative`, `unchanged` and `change_unknown`. Check the individual verdict. The `world_finding` entry describes the entire world. |
+| Did one particular failure become more likely? | Check `failure_kinds`. With several kinds, `rate_increase_of_the_shown_failure` and `rate_note` explain the paired result for the displayed failure alone. |

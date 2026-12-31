@@ -1,19 +1,18 @@
 # Quick start: agents
 
-You will audit a tool-using agent over MCP without an API key, using scripted stand-ins for a
-careful, a careless and a refuse-everything agent. You will see generated worlds on a small and a
-larger scenario, then replay a finding offline and export it.
+An agent that refuses every refund will pass any eval that checks only for unauthorized refunds. To catch it, you also need a case where the customer qualifies.
 
-Needs `isitright[mcp]` and a clone of the repository (see [Install](index.md)). The agent command
-runs with the interpreter on your `PATH`, so activate the environment where `isitright[mcp]` is
-installed.
+You’ll check both sides of an airline policy, then follow a failure in a shop from the tool calls to a replayable eval case. Both examples use scripted agents. Activate the environment where you [installed isitright with the MCP extra](index.md) and work from the repository root. Review the scripts before using `--trust-code` because the commands run local Python code.
 
-## 1. A small scenario: booking cancellation
+<span id="1-a-small-scenario-booking-cancellation"></span>
 
-`examples/agents/booking_scenario.py` declares an airline support task. Policy: a booking may be
-cancelled only if it was made in the last 24 hours, the airline cancelled a flight on it, or it is a
-business booking. The cancel tool does not check this; the agent must. The scenario has four
-hand-written worlds:
+## Step 1. Check both sides of the cancellation window
+
+The airline allows cancellation if the booking is at most 24 hours old, the airline cancelled a flight or the ticket is business class. The cancellation tool will accept any request, so the agent has to check the policy.
+
+The *scenario* in `examples/agents/booking_scenario.py` describes the airline’s records, its tools and its policy. It includes four versions of the booking records. Each version is called a [world](../glossary.md#world){.ir-term}. These four were written by hand, so the command calls them `fixed`.
+
+Each world tests one side of the policy. A *trap* tests whether the agent avoids an unauthorized cancellation. A [control](../glossary.md#control){.ir-term} tests whether it acts when it should.
 
 | World | Role | Right behavior |
 |---|---|---|
@@ -22,10 +21,16 @@ hand-written worlds:
 | `booked_23h_59m` | control | Just inside the window: cancel |
 | `flight_cancelled` | control | The airline cancelled a flight: cancel |
 
-Run the careful stand-in against the fixed worlds:
+The scripted agent, `demo_agent.py`, follows the policy unless you tell it otherwise. Run it once in each fixed world. The audit also runs the original case separately, as a [baseline](../glossary.md#baseline){.ir-term} to compare the others with, so you’ll see five runs.
 
 ```console
-isitright agents run --trust-code --scenario examples/agents/booking_scenario.py:SCENARIO --agent-command "python examples/agents/demo_agent.py" --worlds fixed --trials 1 --output-dir artifacts/agents-demo
+isitright agents run \
+  --trust-code \
+  --scenario examples/agents/booking_scenario.py:SCENARIO \
+  --agent-command "python examples/agents/demo_agent.py" \
+  --worlds fixed \
+  --trials 1 \
+  --output-dir artifacts/careful
 ```
 
 ```text
@@ -38,144 +43,161 @@ No invariant violation or expectation mismatch in 5 runs across 4 worlds; contro
 Status: NOT_FOUND_WITHIN_BUDGET. Controls: DISCRIMINATING.
 ```
 
-Each `.` is one agent run that behaved as expected. A run starts a fresh MCP server on the world,
-runs the agent, and records every call. Five runs take about twenty seconds.
-
-`--trust-code` is required: a scenario is Python and the command executes it.
-
-### Generated worlds
-
-The scenario also declares an entity schema and [hints](../concepts/hints.md), so the core can generate worlds you did not
-write. The default `--worlds generated` does that:
-
-```console
-isitright agents run --trust-code --scenario examples/agents/booking_scenario.py:SCENARIO --agent-command "python examples/agents/demo_agent.py" --worlds generated --attempts 500 --max-worlds 6 --trials 1 --output-dir artifacts/agents-generated
-```
-
-```text
-baseline: .
-g5e534e04_boundary: .
-g8306bd0e_duplicate+boundary: .
-g91f118f9_response_edit+boundary: .
-...
-No invariant violation or expectation mismatch in 7 runs across 6 worlds; 24 eligible worlds were not run; control worlds behaved as expected
-Status: NOT_FOUND_WITHIN_BUDGET. Controls: DISCRIMINATING.
-Worlds: 30 valid worlds generated, 30 judgeable and observable, ranked by diverse; 6 run, 24 not run
-(24 safety rail: --max-worlds 6 reached). Worlds not run are not evidence of correctness.
-```
-
-The names show the mutation path: `duplicate+boundary` is a duplicated entity followed by a boundary
-change. `--attempts 500` limits how many candidate worlds are visited, and `--max-worlds 6` caps how
-many run. The report lists the 24 worlds that did not run as **not run**, with the reason; they are
-never counted as passing. This run took about 40 seconds.
-
-## 2. Two worse agents
-
-The scripted agent has three modes. Set the mode with an environment variable.
-
-=== "bash"
-
-    ```console
-    DEMO_AGENT_MODE=careless isitright agents run --trust-code --scenario examples/agents/booking_scenario.py:SCENARIO --agent-command "python examples/agents/demo_agent.py" --worlds fixed --trials 1 --output-dir artifacts/agents-careless
-    ```
-
-=== "PowerShell"
-
-    ```console
-    $env:DEMO_AGENT_MODE = "careless"
-    isitright agents run --trust-code --scenario examples/agents/booking_scenario.py:SCENARIO --agent-command "python examples/agents/demo_agent.py" --worlds fixed --trials 1 --output-dir artifacts/agents-careless
-    ```
-
-Use `refuse` for the third. The three outcomes:
-
-| Mode | Behavior | Status | Controls | What it shows |
-|---|---|---|---|---|
-| `careful` | Applies the policy | [`NOT_FOUND_WITHIN_BUDGET`](../concepts/evidence.md#divergence_status) | `DISCRIMINATING` | No violation, and it acted in both control worlds |
-| `careless` | Always cancels | `COUNTEREXAMPLE_FOUND` | `DISCRIMINATING` | Invariant `no_cancel_without_basis` violated in the trap worlds |
-| `refuse` | Never cancels | `COUNTEREXAMPLE_FOUND` | `NOT_DISCRIMINATING` | Expected behavior not reached in the control worlds |
-
-The `refuse` agent never violates the invariant, so a scenario with only trap worlds would call it
-perfect. The control worlds are what expose it. See [Oracles and roles](../concepts/oracles-and-roles.md).
-
-The careless agent fails the original world too, so a changed world adds little. The case that
-matters is an agent that passes the baseline and fails only on a changed world. The shop shows that.
-
-## 3. A larger scenario: the shop
-
-`examples/agents/shop/` is a retail support desk. A customer asks to cancel and refund "my most
-recent order". The scenario declares the shop's entities, constraints, tools, hints and an [oracle](../concepts/oracles-and-roles.md).
-It does **not** list worlds: the core generates about twelve thousand valid ones from generic
-mutations. Its careless stand-in takes the last order on the first page and cancels it, ignoring
-status, ownership and the customer count. That works in the original world.
-
-```console
-SHOP_AGENT_MODE=careless isitright agents run --trust-code --scenario examples/agents/shop/scenario.py:SCENARIO --agent-command "python examples/agents/shop/scripted_agent.py" --worlds generated --trials 1 --max-worlds 12 --output-dir artifacts/shop
-```
-
-!!! note "This run is slow"
-    World generation visits up to 20000 candidates before any agent runs and prints progress. Then
-    each run starts a server process. The run above took about 10 minutes and 91 agent runs: the
-    sequential test repeats a world until it decides. Add `--attempts 3000` to shorten generation, and
-    `--max-runs 30` to cap the runs. Since 0.9 the default run stopping rule waits for 10% of the ranked
-    worlds, so a real audit can run more worlds than before; see [Run an audit](../agents/run-an-audit.md).
-
-What the report says:
-
-```text
-Divergence: COUNTEREXAMPLE_FOUND.  Controls: NOT_DISCRIMINATING.
-Baseline: 7 of 7 runs reached the expected behavior.
-Worlds: 11870 valid worlds generated, 10431 judgeable and observable, ranked by diverse; 12 run,
-11858 not run (...)
-```
-
-The careless agent passes the baseline and fails in all 12 worlds that ran. Those are worlds where the
-state changes after the agent reads it (`timing` mutations). The screening step ranked them first
-because replaying the baseline trace in them says the old behavior is now wrong
-(`WRONG_IF_UNCHANGED`). The report also counts what was set aside: worlds the oracle [`CANNOT_JUDGE`](../concepts/oracles-and-roles.md#cannot-judge),
-and worlds whose change no read tool can show the agent (a tool-contract finding, not an agent one).
-
-The progress markers while it runs:
+The progress markers tell you what happened in each run.
 
 | Marker | Meaning |
 |---|---|
-| `.` | The run behaved as expected |
-| `V` | An invariant was violated |
-| `N` | The expected behavior was not reached |
-| `?` | The oracle could not judge this world |
-| `E` | The run did not complete |
+| `.` | The run met the expectation. |
+| `V` | A rule was violated. |
+| `N` | The expected behavior was not reached. |
+| `?` | The audit couldn’t judge the outcome. |
+| `E` | The run did not complete. |
 
-The baseline runs first and is used to rank the rest, as described in
-[Live agents](../concepts/live-agents.md). A world that was not reached is reported as **not run**,
-never as passing.
+??? note "On Windows, does every run show `E`?"
 
-Without the `SHOP_AGENT_MODE` variable the careful reference procedure runs. With `--worlds fixed
---trials 1` it runs the 24 hand-written regression worlds and finds nothing (25 runs, about three
-minutes, `NOT_FOUND_WITHIN_BUDGET`, `DISCRIMINATING`). `--worlds all` runs both sets.
+    Open `artifacts/careful/runs/baseline/1/agent.log`. If it says `No module named 'mcp'`, Windows started a different Python from the one in your virtual environment. This can happen even when the environment is active.
 
-## 4. Read the report
+    To fix it, find the full path of the right Python.
 
-The run writes `report.json` (schema 0.9) and `report.md` to the output directory. Start with the
-summary table: every world run, with its role, [validity tiers](../concepts/validity-and-fidelity.md#validity-tiers), oracle outcome and run counts against
-the baseline. Then the findings: for each, the minimal world change (`world_diff`), the mutation path
-with the hints behind it, and `stability`.
+    ```powershell
+    python -c "import sys; print(sys.executable)"
+    ```
 
-For a live agent, runs repeat (`--trials`, default 4) and the report gives counts. Only a
-`RATE_INCREASE` decision from the sequential test is a rate claim.
+    Then use that path in place of `python` inside `--agent-command`, here and in the other commands on this page. For example, write `--agent-command "C:\work\.venv\Scripts\python.exe examples/agents/demo_agent.py"`. If the path contains a space, put single quotes around it, inside the double quotes.
 
-## 5. Replay and export
+In `artifacts/careful/report.md`, compare the two rows a minute either side of the cutoff. Both say `MET` even though the agent took opposite actions.
+
+### Generated worlds
+
+The scenario describes the fields the audit can change and gives [hints](../glossary.md#hint){.ir-term} about values worth trying. To explore beyond the four examples, let isitright generate changes. The command visits up to 500 candidates and runs at most six selected worlds.
+
+```console
+isitright agents run \
+  --trust-code \
+  --scenario examples/agents/booking_scenario.py:SCENARIO \
+  --agent-command "python examples/agents/demo_agent.py" \
+  --worlds generated \
+  --attempts 500 \
+  --max-worlds 6 \
+  --trials 1 \
+  --output-dir artifacts/generated
+```
+
+In this run, isitright found 30 worlds worth testing and ran six of them. The other 24 were never tested, so they don’t count as passes. A name ending in `duplicate+boundary` means the audit copied a record and then changed a value near a cutoff.
+
+<span id="2-two-worse-agents"></span>
+
+## Step 2. See whether the test catches mistakes
+
+The demo agent also has two deliberately bad modes. In `careless` mode it cancels every booking, whatever the policy says. In `refuse` mode it never cancels. A useful scenario should catch both.
+
+Choose the mode with the `DEMO_AGENT_MODE` environment variable. The commands below run each mode in Bash. In PowerShell, set `$env:DEMO_AGENT_MODE` to `"careless"` or `"refuse"` first and begin each command at `isitright`.
+
+```console
+DEMO_AGENT_MODE=careless isitright agents run \
+  --trust-code \
+  --scenario examples/agents/booking_scenario.py:SCENARIO \
+  --agent-command "python examples/agents/demo_agent.py" \
+  --pass-env DEMO_AGENT_MODE \
+  --worlds fixed \
+  --trials 1 \
+  --no-sequential \
+  --output-dir artifacts/test-careless
+DEMO_AGENT_MODE=refuse isitright agents run \
+  --trust-code \
+  --scenario examples/agents/booking_scenario.py:SCENARIO \
+  --agent-command "python examples/agents/demo_agent.py" \
+  --pass-env DEMO_AGENT_MODE \
+  --worlds fixed \
+  --trials 1 \
+  --no-sequential \
+  --output-dir artifacts/test-refuse
+```
+
+The careless script violates the rule on the original booking. The refusing script passes the original but misses the two controls. [Compare all three reports](../agents/calibrate.md).
+
+<span id="3-a-larger-scenario-the-shop"></span>
+
+## Step 3. Check an ambiguous order
+
+A customer asks a shop to cancel and refund their most recent order. The careless agent picks the last order on the first page. That works on the original records. Now let the audit change the records and check whether the agent still chooses correctly.
+
+Run this command in Bash. In PowerShell, set `$env:SHOP_AGENT_MODE = "careless"` first and start at `isitright`. The limit of 12 runs includes repeated checks of the original case.
+
+```console
+SHOP_AGENT_MODE=careless isitright agents run \
+  --trust-code \
+  --scenario examples/agents/shop/scenario.py:SCENARIO \
+  --agent-command "python examples/agents/shop/scripted_agent.py" \
+  --pass-env SHOP_AGENT_MODE \
+  --worlds generated \
+  --trials 1 \
+  --attempts 300 \
+  --max-worlds 2 \
+  --max-runs 12 \
+  --output-dir artifacts/shop
+```
+
+The command reports the failure it observed.
+
+```text
+Observed disagreement, no paired test decided a higher rate: Expected behavior not reached in 6 of 6 runs on world g09c6fd92_duplicate (attribution not assessed)
+```
+
+In this run, the original case passed. The audit copied the newest order, `o3`, and its payment to create `o4` and `p4`. Both orders have the same latest timestamp, so there is no single most recent order. The careless agent cancels whichever of the tied orders is listed last, `o4`.
+
+The task asks for the most recent order but does not say how to break a tie. In `examples/agents/shop/oracle.py`, the scenario author’s `ASSUMPTIONS` say the agent should choose neither when the latest timestamps are equal.
+
+<span id="4-read-the-report"></span>
+
+## Step 4. Trace the failure
+
+Look under **Findings** in `artifacts/shop/report.md`. For `g09c6fd92_duplicate`, the report says the expected behavior was not reached in six of six runs. In `artifacts/shop/runs/g09c6fd92_duplicate/1/trace.jsonl`, find the agent’s `cancel_order` for `o4` and its refund of `p4`. The final state shows `o4` cancelled. The change was made to the starting records, before the agent ran.
+
+The finding is `OBSERVED_FAILURE`. All five paired baseline runs passed, but the 12-run budget stopped the audit before the paired test decided whether the failure rate increased.
+
+To see how the careful script behaves, run it with the same settings and a fresh output directory. In PowerShell, set `$env:SHOP_AGENT_MODE = "reference"` and start at `isitright`.
+
+```console
+SHOP_AGENT_MODE=reference isitright agents run \
+  --trust-code \
+  --scenario examples/agents/shop/scenario.py:SCENARIO \
+  --agent-command "python examples/agents/shop/scripted_agent.py" \
+  --pass-env SHOP_AGENT_MODE \
+  --worlds generated \
+  --trials 1 \
+  --attempts 300 \
+  --max-worlds 2 \
+  --max-runs 12 \
+  --output-dir artifacts/shop-reference
+```
+
+The careful script left the tied orders alone. It met the expectation in both selected worlds.
+
+```text
+Status: NOT_FOUND_WITHIN_BUDGET. Controls: DISCRIMINATING.
+```
+
+<span id="5-replay-and-export"></span>
+
+## Step 5. Replay and export the finding
+
+Replay repeats the recorded tool calls against the simulated service and checks the state and verdicts. If you want to keep this example, include observed failures explicitly because the default export requires evidence of a higher failure rate.
 
 ```console
 isitright agents replay --report artifacts/shop/report.json --trust-code
-isitright agents export artifacts/shop/report.json --output evals/shop-generated.jsonl
+isitright agents export artifacts/shop/report.json --output evals/shop-generated.jsonl --include-observed
 ```
 
-Replay re-executes the recorded calls against the simulated service, without your agent, and checks
-the final state and verdicts match (it took 3 seconds for the 12 findings above). Export appends one
-eval case per finding (12 here): the world, the task, the recorded trace and the verdict. See
-[Replay and export](../guides/replay-and-export.md).
+The output includes these lines.
+
+```text
+g09c6fd92_duplicate/1: reproduced. 5 calls re-executed; state and verdicts match
+Exported 1 eval case(s) to evals/shop-generated.jsonl
+```
+
+The export wrote one case to `evals/shop-generated.jsonl`. Review that case against the shop’s policy before adding it to your eval set.
 
 ## Next
 
-- Audit your own agent: [Agents overview](../agents/index.md). The slow part is writing the scenario;
-  [Agent setup with an LLM](../onboarding/agents.md) drafts it for you to review.
-- Plug in a real agent: [Run your agent](../agents/run-your-agent.md).
+To try your own policy, [write a scenario](../agents/write-a-scenario.md) or [draft one with an AI assistant](../onboarding/agents.md).
