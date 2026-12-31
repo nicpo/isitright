@@ -60,20 +60,26 @@ commit, with the version tag in a comment (a test checks this): to update one, r
 ## Releasing
 
 The version is written in one place, `src/isitright/__about__.py`. The package metadata, `isitright
---version` and the tests read it from there. The changelog has one heading per version, newest
-first: `## X.Y.Z.devN - Title` while a version is developed, `## X.Y.Z - Title` once released.
-`tools/release.py` changes exactly these two lines:
+--version` and the tests read it from there. The changelog has one heading per release, newest
+first: `## X.Y.Z - Title`. Add new entries under `## Unreleased` at the top. `tools/release.py`
+changes the version and the top heading, nothing else:
 
 ```console
 python tools/release.py X.Y.Z --dry-run                    # print the lines it would change
-python tools/release.py X.Y.Z                              # release: rename the heading
-python tools/release.py X.Y.Z.dev0 --title "Next thing"    # start the next version on develop
+python tools/release.py X.Y.Z                              # release
+python tools/release.py X.Y.Z.dev0 --title "Next thing"    # start a development version
 ```
+
+A release turns `## Unreleased` into `## X.Y.Z - Title` and adds an empty `## Unreleased` above it.
+The version you release needs no development version first: any version greater than the current
+one works. A development heading `## X.Y.Z.devN - Title` is renamed the same way and keeps its
+title. The title is `--title` (the workflow's `title` input), else the development heading's, else
+the date.
 
 It refuses (exit code 2, nothing written) a version that is not `X.Y.Z` or `X.Y.Z.devN`, one that
 is not greater than the current version, one that already has a tag (`vX.Y.Z` or `X.Y.Z`), a
-working tree with uncommitted changes to tracked files, a release whose top changelog heading is not
-`X.Y.Z.devN`, and a new development version without `--title`.
+working tree with uncommitted changes to tracked files, a release that is not greater than the
+version in the top changelog heading, and a new development version without `--title`.
 
 Nothing is published, tagged or released without the repository owner's explicit approval.
 Merging a release pull request is the approval to upload to TestPyPI. Approving the `pypi`
@@ -109,7 +115,8 @@ A release, step by step:
    resolve, push, and merge it with a merge commit (not a squash or rebase, which would leave the
    commit on `main` out of `develop`). A rerun of the workflow keeps an open pull request and turns
    on auto-merge if it is off.
-7. **You:** start the next version on a branch from `develop` with
+7. **Optional:** to make builds from `develop` report a version of their own instead of the last
+   released one (reports record it), start a development version on a branch from `develop` with
    `python tools/release.py X.Y.Z.dev0 --title "..."`.
 
 What the workflows need, once (none of it is set up by the repository itself). No token secret is

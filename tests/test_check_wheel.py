@@ -63,6 +63,9 @@ def test_the_top_changelog_heading_gives_the_release_it_names() -> None:
         "# Changelog\n\n## 2.4.0.dev0 - Hardening\n\n## 2.3.1 - x\n"
     ) == ("2.4.0.dev0")
     assert check.changelog_version("# Changelog\n\nno heading\n") is None
+    assert check.changelog_version(
+        "# Changelog\n\n## Unreleased\n\nPending.\n\n## 2.4.0 - Previous release\n"
+    ) == ("2.4.0")
 
 
 @pytest.mark.parametrize(
@@ -202,7 +205,6 @@ def test_a_wheel_whose_code_disagrees_with_its_metadata_fails(tmp_path: Path, bu
 @pytest.mark.parametrize(
     "text",
     [
-        "# Changelog\n\n## Unreleased\n\nPending.\n\n## 2.4.0.dev0 - Previous release\n",
         "# Changelog\n\n## 2.4.0.dev0\n\n## 2.3.1 - x\n",
         "# Changelog\n\n##\tUnreleased\n\n## 2.4.0.dev0 - Previous release\n",
         "# Changelog\n\n##\n\n## 2.4.0.dev0 - Previous release\n",

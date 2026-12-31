@@ -29,6 +29,9 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
 
 ### Release automation: fewer manual steps
 
+- A release needs no `.devN` version of the same number first: `tools/release.py X.Y.Z` accepts any
+  greater version. It names the entries under `Unreleased` or the development heading, and adds an
+  empty `## Unreleased` above. The wheel check skips that heading.
 - **Prepare release** runs on the built-in `GITHUB_TOKEN` and no longer needs `RELEASE_PR_TOKEN`. CI on the pull request it opens starts after one approval (**Approve workflows to run**).
 - **Publish distributions** also starts on a push to `main`, when the version there is `X.Y.Z` with no tag. TestPyPI still waits for the build job to pass, and PyPI for approval of the `pypi` environment.
 

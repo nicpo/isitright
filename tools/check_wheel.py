@@ -6,8 +6,8 @@
 The version is read in six places, and all of them have to equal the intended one:
 
 * the wheel's file name and the ``Version`` in its ``METADATA`` (read from the archive);
-* the top heading of ``CHANGELOG.md`` (``## X.Y.Z[.devN] - Title``), the other place a release
-  changes;
+* the top release heading of ``CHANGELOG.md`` (``## X.Y.Z[.devN] - Title``), the other place a
+  release changes;
 * the installed distribution's metadata (``importlib.metadata``), ``isitright.__version__`` and the
   output of the installed ``isitright --version``, in a new virtual environment that holds the wheel
   and nothing of this checkout, run from a temporary directory.
@@ -77,11 +77,14 @@ def wheel_metadata_version(wheel: Path) -> str:
 
 
 def changelog_version(text: str) -> str | None:
-    """The release named by the first ``##`` heading, which must read ``## X.Y.Z[.devN] - Title``.
+    """The release named by the first ``##`` heading other than ``## Unreleased``, which must read
+    ``## X.Y.Z[.devN] - Title``.
 
-    None when there is no ``##`` heading, or the first one is anything else (``## Unreleased``).
+    None when there is no such heading, or it is anything else. ``Unreleased`` collects the entries
+    made since the last release, so it names none.
     """
-    first = re.search(r"^##(?:[ \t].*)?$", text, re.M)
+    headings = re.finditer(r"^##(?:[ \t].*)?$", text, re.M)
+    first = next((h for h in headings if h.group().rstrip() != "## Unreleased"), None)
     if first is None:
         return None
     match = re.fullmatch(r"## (\d+\.\d+\.\d+(?:\.dev\d+)?) - \S.*", first.group().rstrip())
